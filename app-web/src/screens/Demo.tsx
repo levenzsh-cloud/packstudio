@@ -23,6 +23,7 @@ export default function Demo() {
   const [confirmName, setConfirmName] = useState('');
   const [recording, setRecording] = useState(false);
   const [withSpec, setWithSpec] = useState(true);
+  const [showAnnot, setShowAnnot] = useState(true);
   const [demoRender, setDemoRender] = useState<'engineering' | 'showcase'>('showcase'); // 演示屏默认质感档
   const tRef = useRef(t); tRef.current = t;
   const step = Math.max(0, Math.min(7, Math.floor(t)));
@@ -175,8 +176,8 @@ export default function Demo() {
             storyT={mode === 'story' ? t : null}
             selectedSegment={s.selectedSegment} onSelectSegment={(id) => s.set({ selectedSegment: id })} />
           {/* 右侧标注卡（引线圆点对齐高保真原型） */}
-          {mode === 'story' && (
-            <div className="demo-annot" style={{ top: `${12 + step * 7}%` }} data-testid="demo-annot">
+          {mode === 'story' && showAnnot && (
+            <div className="demo-annot" style={{ top: `${Math.min(46, 10 + step * 5)}%` }} data-testid="demo-annot">
               <span className="demo-annot-dot" />
               <strong data-testid="demo-step-title">{step + 1}/8 · {cur.title}</strong>
               <span>{cur.spec}</span>
@@ -194,6 +195,7 @@ export default function Demo() {
             <button className="btn sm primary" data-testid="demo-play" onClick={playStory}>
               {playing ? <Pause size={14} /> : <Play size={14} />} {playing ? '暂停' : '播放装配演示'}
             </button>
+            <button className={`btn sm ${showAnnot ? 'primary' : ''}`} data-testid="demo-annot-toggle" onClick={() => setShowAnnot(!showAnnot)}>标注</button>
             <button className="btn sm" data-testid="demo-prev" aria-label="上一步" onClick={() => gotoStep(step - 1)}><ChevronLeft size={14} /></button>
             <button className="btn sm" data-testid="demo-next" aria-label="下一步" onClick={() => gotoStep(step + 1)}><ChevronRight size={14} /></button>
             <input type="range" min={0} max={7.999} step={0.01} value={t} aria-label="演示进度" data-testid="demo-scrub"

@@ -245,7 +245,7 @@ main { flex: 1; min-height: 0; }
 .demo-annot-dot{position:absolute;left:-52px;top:50%;width:11px;height:11px;border-radius:50%;
   background:#f5b83d;box-shadow:0 0 0 4px rgba(245,184,61,.22)}
 .demo-annot-dot::after{content:"";position:absolute;left:11px;top:5px;width:41px;height:1.5px;background:rgba(245,184,61,.85)}
-.demo-spec{position:absolute;left:22px;top:22px;z-index:6;display:grid;gap:4px;
+.demo-spec{position:absolute;left:22px;top:78px;z-index:6;display:grid;gap:4px;
   background:color-mix(in srgb,var(--surface) 88%,transparent);border:1px solid var(--accent);
   border-radius:14px;padding:14px 18px;backdrop-filter:blur(8px);box-shadow:var(--shadow)}
 .demo-spec strong{font-size:19px}
@@ -274,12 +274,10 @@ main { flex: 1; min-height: 0; }
 .dock-cell { position: relative; min-width: 0; min-height: 0; padding: 3px; display: flex; }
 .dock-cell > .dock-split, .dock-cell > .dock-group { flex: 1; min-width: 0; }
 .dock-group { position: relative; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; min-height: 0; }
-.dock-group.collapsed { flex: 0 0 auto; }
 .dock-tabs { display: flex; gap: 2px; align-items: center; padding: 4px 6px; border-bottom: 1px solid var(--border); background: var(--surface2); }
 .dock-tab { display: inline-flex; gap: 4px; align-items: center; padding: 4px 10px; border-radius: 7px; cursor: grab; font-size: 12.5px; font-weight: 600; color: var(--muted); }
 .dock-tab.on { background: var(--surface); color: var(--text); }
 .dock-x { border: 0; background: transparent; cursor: pointer; padding: 1px; color: var(--muted); display: grid; place-items: center; }
-.dock-collapse { margin-left: auto; border: 0; background: transparent; cursor: pointer; color: var(--muted); }
 .dock-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
 .dock-drop { position: absolute; background: color-mix(in srgb, var(--accent) 22%, transparent); border: 2px dashed var(--accent); pointer-events: none; z-index: 5; }
 .dock-drop.center { inset: 12%; } .dock-drop.left { left: 0; top: 0; bottom: 0; width: 26%; }
@@ -402,3 +400,46 @@ body.dock-resizing iframe,body.dock-resizing canvas{pointer-events:none}
 .view-menu-item:hover{background:var(--fill-hover)}
 .view-check{width:16px;display:grid;place-items:center;color:var(--accent)}
 .view-menu-sep{height:1px;background:var(--border);margin:5px 4px}
+
+/* 活动栏 + 空组占位 + 布局不变量 */
+.rail-sep{height:1px;background:var(--border);margin:5px 7px}
+.tool-rail{overflow-y:auto}
+.dock-area{min-height:0}
+.dock-area>.dock-group{flex:1;min-width:0}
+.dock-group{height:100%}
+.dock-empty{align-items:center;justify-content:center;text-align:center;color:var(--muted);gap:6px;padding:24px}
+.dock-empty span{font-size:12px}
+.studio-top,.studio-status{flex:0 0 auto}
+
+/* 拖拽停靠预览 + 窄面板防竖排 + 标注避让 */
+.dock-ghost{position:fixed;z-index:200;pointer-events:none;background:var(--accent);color:#fff;
+  padding:4px 12px;border-radius:8px;font-size:12px;font-weight:600;box-shadow:0 8px 24px rgb(0 0 0/.25)}
+body.dock-dragging{user-select:none;cursor:grabbing}
+body.dock-dragging canvas{pointer-events:none}
+.dock-tabs{cursor:grab}
+.dock-cell{min-width:190px}
+.dock-split.row{overflow-x:auto}
+.dock-group{min-width:186px}
+.dock-body{overflow:auto}
+.dock-body label,.dock-body .btn,.dock-body .chip,.dock-tab,.layer-name{white-space:nowrap}
+.dock-body p,.dock-body span{word-break:keep-all;overflow-wrap:break-word}
+.demo-annot{pointer-events:none;max-width:min(280px,42%)}
+.demo-controls{position:relative;z-index:8}
+
+/* 审计修复 2026-12-28 */
+.stepper-num{width:52px;text-align:center;font-weight:650;font-size:15px;padding:3px 4px}
+.stepper-num::-webkit-outer-spin-button,.stepper-num::-webkit-inner-spin-button{-webkit-appearance:none}
+.stepper-num{-moz-appearance:textfield;appearance:textfield}
+.btn:disabled{opacity:.38;cursor:not-allowed}
+.palette-sel{background:var(--fill-selected)!important;border-color:var(--accent)!important}
+.check-row:hover{background:var(--fill-hover)}
+.check-sel{background:var(--accent-tint)!important;border-radius:8px}
+.add-layer .btn{overflow:hidden}
+.add-layer .btn .muted{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:900px){
+  .brand span{display:none}
+  .studio-top{gap:8px;padding:6px 8px}
+  .desk-tabs{order:3;width:100%;overflow-x:auto}
+  .top-actions{margin-left:auto}
+  .studio-status .muted{display:none}
+}

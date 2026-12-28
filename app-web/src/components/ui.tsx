@@ -16,7 +16,8 @@ export const Num = ({ value, onChange, min, max, step = 1, suffix }: { value: nu
 export const Stepper = ({ label, value, onChange, min, max }: { label: string; value: number; onChange: (n: number) => void; min: number; max: number }) => (
   <div className="stepper"><span>{label}</span><div>
     <button aria-label={`${label}减一`} onClick={() => onChange(Math.max(min, value - 1))}>−</button>
-    <strong>{value}</strong>
+    <input className="stepper-num" type="number" aria-label={`${label}数值`} value={value} min={min} max={max}
+      onChange={(e) => { const n = Number(e.target.value); if (!Number.isNaN(n)) onChange(Math.max(min, Math.min(max, Math.round(n)))); }} />
     <button aria-label={`${label}加一`} onClick={() => onChange(Math.min(max, value + 1))}>+</button>
   </div></div>
 );

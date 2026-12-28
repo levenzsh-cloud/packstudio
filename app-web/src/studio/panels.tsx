@@ -126,9 +126,7 @@ export function PropertiesPanel() {
           <p className="sm">{input.cell.brand} {input.cell.name}</p>
           <button className="btn sm" onClick={() => st.setCellPicker(true)}>更换电芯</button>
           <Stepper label="串联 S" value={input.series} min={1} max={32} onChange={(v) => s.updateInput({ series: v })} />
-          <Field label="S 数值"><Num value={input.series} min={1} max={32} onChange={(v) => s.updateInput({ series: Math.max(1, Math.min(32, v)) })} /></Field>
           <Stepper label="并联 P" value={input.parallel} min={1} max={40} onChange={(v) => s.updateInput({ parallel: v })} />
-          <Field label="P 数值"><Num value={input.parallel} min={1} max={40} onChange={(v) => s.updateInput({ parallel: Math.max(1, Math.min(40, v)) })} /></Field>
           <Stepper label="层数" value={input.layers ?? 1} min={1} max={6} onChange={(v) => s.updateInput({ layers: v })} />
           <Field label="排布"><Seg value={input.arrangement} options={[{ v: 'straight', label: '直排' }, { v: 'staggered', label: '错排' }]} onChange={(v) => s.updateInput({ arrangement: v })} /></Field>
           <Field label="电芯间距"><Num value={input.cellGapMm} step={0.1} suffix="mm" onChange={(v) => s.updateInput({ cellGapMm: v })} /></Field>
@@ -201,7 +199,7 @@ export function HealthPanel() {
       <p className="sm"><strong>{bad ? `${bad} 项不通过` : warn ? `${warn} 项警告` : '全部通过'}</strong>
         <span className="muted"> · 筛查口径，不替代人工复核与型式试验</span></p>
       {checks.map((c) => (
-        <button key={c.id} className="check-row" onClick={() => s.set({ highlightCheck: c.id })}>
+        <button key={c.id} className={`check-row ${s.highlightCheck === c.id ? 'check-sel' : ''}`} onClick={() => s.set({ highlightCheck: s.highlightCheck === c.id ? null : c.id })}>
           <StatusIcon s={c.status} /><span><strong>{c.title}</strong><br /><span className="muted sm">{c.detail}{c.fix ? ` · ${c.fix}` : ''}</span></span>
         </button>
       ))}

@@ -108,3 +108,6 @@ S0–S6 已落地（本地提交 351397d，未推远程）：Desk 停靠/Workspa
 - 缩放根因：dock 拖动 handler 闭包捕获旧 root 且每帧增量互相覆盖，拖了等于没拖。修复：总位移对原始布局计算、preventDefault、拖动期 canvas 不抢指针、缝宽 9px+hover 提示、最小 8% 钳制；真实指针 e2e 竖/横拖+最小尺寸+持久化断言绿。
 - 面板重开：顶栏「视图」菜单列全部 9 面板勾选显隐，关闭可重开到右侧默认位，布局重置按钮恢复预置 Desk。
 - 样式换装 craft-ai-agents/craft-agents-oss（Apache-2.0，NOTICE 署名）：token 源自其 packages/ui/src/styles/tokens.css——浅色优先 paper #fcfdfe/navigator #f2f3f4、紫 accent #6f49ca、alpha 边框/hover/selected fill、圆角 6/8/12/16、elev 阴影、13px label 字号、system-ui 字体；深色同步其 dark token（#0d0e10/#151618、accent #7e66ca）。默认主题改浅色。
+
+### 面板窗体修复（2026-12-28 zhao 截图）
+根因：折叠只隐藏 body、组 flex 收缩而 cell 仍占原比例，布局塌成空白洞并挤压底栏。修复：去掉折叠（小三角/双击），关闭走页签×，左侧活动栏图标开关全部 9 面板（高亮态）为重开主入口，视图菜单保留；全关保留空组占位填满；sanitizeLayout 自愈旧/损坏持久化（剥 collapsed、去重、尺寸归一、回退预置）；指针拖页签/头部停靠（左/右/上/下分屏、中央合并，幽灵+吸附预览高亮）；面板最小宽 186px+标签 nowrap+keep-all 防中文逐字竖排；演示标注卡 pointer-events:none+位置上限+可关开关。gate 绿，dock-panels-e2e 25 断言（自愈/逐个关开/全关/拖缝/中央合并/右拖出/左停靠/覆盖率>90%+底栏可见）。

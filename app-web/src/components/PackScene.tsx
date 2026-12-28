@@ -51,13 +51,21 @@ interface Props {
   storyT?: number | null; // 演示叙事时间轴 0..8（整数=步， 小数=步内进度），null=非演示
 }
 
+const spriteTexCache = new Map<string, THREE.CanvasTexture>();
 function textSprite(text: string, scale = 1, fg = '#ffd166'): THREE.Sprite {
-  const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 80;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = 'rgba(10,14,20,.82)'; ctx.beginPath(); ctx.roundRect(4, 10, 312, 60, 12); ctx.fill();
-  ctx.fillStyle = fg; ctx.font = 'bold 34px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(text, 160, 42);
-  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), transparent: true, depthTest: false }));
+  const key = text + '|' + fg;
+  let tex = spriteTexCache.get(key);
+  if (!tex) {
+    const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 80;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = 'rgba(10,14,20,.82)'; ctx.beginPath(); ctx.roundRect(4, 10, 312, 60, 12); ctx.fill();
+    ctx.fillStyle = fg; ctx.font = 'bold 34px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(text, 160, 42);
+    tex = new THREE.CanvasTexture(canvas);
+    if (spriteTexCache.size > 600) spriteTexCache.clear();
+    spriteTexCache.set(key, tex);
+  }
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
   sp.scale.set(120 * scale, 30 * scale, 1);
   return sp;
 }
@@ -88,6 +96,7 @@ export default function PackScene(props: Props) {
   const viewSeqRef = useRef(0);
   const shotSeqRef = useRef(0);
   const prevCellsRef = useRef<{ x: number; z: number }[] | null>(null);
+  const prevSpanRef = useRef(0);
 
   useEffect(() => {
     const host = hostRef.current; if (!host) return;
@@ -110,14 +119,23 @@ export default function PackScene(props: Props) {
       const vFov = THREE.MathUtils.degToRad(camera.fov / 2);
       const hFov = Math.atan(Math.tan(vFov) * aspect);
       const radius = 0.5 * Math.hypot(W, D, H);
-      return radius / Math.sin(Math.min(vFov, hFov)) * 0.94;
+      return radius / Math.sin(Math.min(vFov, hFov)) * 1.06;
     };
     const sph = (azDeg: number, polDeg: number, distF = 1) => {
       const az = THREE.MathUtils.degToRad(azDeg), pol = THREE.MathUtils.degToRad(polDeg), d = fitDist() * distF;
       return new THREE.Vector3(d * Math.sin(pol) * Math.sin(az), H * 0.42 + d * Math.cos(pol), d * Math.sin(pol) * Math.cos(az));
     };
-    if (cameraRef.current && cb.current.storyT == null) camera.position.copy(cameraRef.current.pos);
-    else camera.position.copy(sph(-38, 56, 1.02));
+    if (cameraRef.current && cb.current.storyT == null) {
+      camera.position.copy(cameraRef.current.pos);
+      // 包络大幅变化（改 S/P/层数）时按比例缩放相机距离，避免画面被填满/缩成一点
+      const prev = prevSpanRef.current;
+      if (prev > 0 && (span / prev > 1.22 || span / prev < 0.82)) {
+        const t = cameraRef.current.target;
+        camera.position.sub(t).multiplyScalar(span / prev).add(new THREE.Vector3(0, H * 0.42, 0));
+        cameraRef.current = { pos: camera.position.clone(), target: new THREE.Vector3(0, H * 0.42, 0) };
+      }
+    } else camera.position.copy(sph(-38, 56, 1.02));
+    prevSpanRef.current = span;
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.copy(cb.current.storyT == null && cameraRef.current ? cameraRef.current.target : new THREE.Vector3(0, H * 0.42, 0));
     controls.enableDamping = true; controls.autoRotate = autoRotate; controls.autoRotateSpeed = autoRotateSpeed;
@@ -267,11 +285,12 @@ export default function PackScene(props: Props) {
     if (termPos) groups.cells.add(termPos);
     if (termNeg) groups.cells.add(termNeg);
     // 编号牌（顶层，限 300 颗防卡）
-    if (showNumbers && interactive) {
-      const topCells = output.cells.filter((c) => (c.layerIndex ?? 0) === input.layers - 1).slice(0, 300);
+    if (showNumbers && interactive && output.cells.length <= 240) {
+      const topCells = output.cells.filter((c) => (c.layerIndex ?? 0) === input.layers - 1).slice(0, 240);
+      const labelScale = Math.min(0.32, (cellD * 0.85) / 120);
       for (const c of topCells) {
-        const sp = textSprite(numberStyle === 'c' ? `C${String(c.label ?? c.index + 1).padStart(3, '0')}` : String(c.label ?? c.index + 1), 0.32, '#e6ebf2');
-        sp.position.set(c.xMm, c.yMm + cellH + 16, c.zMm);
+        const sp = textSprite(numberStyle === 'c' ? `C${String(c.label ?? c.index + 1).padStart(3, '0')}` : String(c.label ?? c.index + 1), labelScale, '#e6ebf2');
+        sp.position.set(c.xMm, c.yMm + cellH + 10, c.zMm);
         groups.labels.add(sp);
       }
     }

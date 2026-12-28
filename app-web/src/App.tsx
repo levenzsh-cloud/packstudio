@@ -1,7 +1,7 @@
 // OpenPack Studio 外壳：顶栏(Workspace 页签+Desk)/左工具栏/停靠区/底栏
 // 来源说明：引擎/3D/演示/报价等资产复制自 pack-engine（旧版尝试），布局与建构流为新项目重构。
 import { useEffect, useMemo, useState } from 'react';
-import { Box, Check, Command, LayoutGrid, Moon, MousePointer2, PenLine, Plus, Redo2, RotateCcw, Ruler, Save, Search, Sun, Undo2, X } from 'lucide-react';
+import { BatteryCharging, Box, Check, ClipboardCheck, Command, Factory, FolderOpen, Inbox, Layers, LayoutGrid, MonitorPlay, Moon, MousePointer2, PenLine, Plus, Receipt, Redo2, RotateCcw, Ruler, Save, Search, SlidersHorizontal, Sun, Undo2, X } from 'lucide-react';
 import { useStore } from './store';
 import { CELL_LIBRARY, fmt, type CellSpec } from './types';
 import { parseRefFile } from './importRef';
@@ -43,7 +43,7 @@ function CellPicker() {
           {!list.length && <p className="muted sm">没有匹配的电芯，试试手输规格。</p>}
         </div>
         <div className="picker-custom">
-          <span className="muted sm">手输规格（圆柱）</span>
+          <span className="muted sm">手输规格（圆柱）<br />名称 / 直径mm / 高mm / Ah</span>
           <input value={custom.name} onChange={(e) => setCustom({ ...custom, name: e.target.value })} aria-label="名称" />
           <input type="number" value={custom.d} onChange={(e) => setCustom({ ...custom, d: Number(e.target.value) })} aria-label="直径mm" />
           <input type="number" value={custom.h} onChange={(e) => setCustom({ ...custom, h: Number(e.target.value) })} aria-label="高度mm" />
@@ -62,6 +62,7 @@ function CellPicker() {
 function Palette() {
   const st = useStudio(); const s = useStore();
   const [q, setQ] = useState('');
+  const [sel, setSel] = useState(0);
   const cmds = useMemo(() => [
     { label: '选择电芯', run: () => st.setCellPicker(true) },
     { label: '打开示例', run: () => st.startExample() },
@@ -77,8 +78,16 @@ function Palette() {
   return (
     <div className="modal-mask top" onClick={() => st.setPalette(false)}>
       <div className="modal palette" data-testid="palette" onClick={(e) => e.stopPropagation()}>
-        <input autoFocus placeholder="搜索命令、电芯、层…" value={q} onChange={(e) => setQ(e.target.value)} />
-        {list.map((c) => <button key={c.label} className="cell-row" onClick={() => { c.run(); st.setPalette(false); }}>{c.label}</button>)}
+        <input autoFocus placeholder="搜索命令、电芯、层…（↑↓ 选择，回车执行）" value={q}
+          onChange={(e) => { setQ(e.target.value); setSel(0); }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown') { e.preventDefault(); setSel((v) => Math.min(list.length - 1, v + 1)); }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); setSel((v) => Math.max(0, v - 1)); }
+            else if (e.key === 'Enter' && list[sel]) { list[sel].run(); st.setPalette(false); }
+          }} />
+        {list.map((c, i) => <button key={c.label} className={`cell-row ${i === sel ? 'palette-sel' : ''}`}
+          onMouseEnter={() => setSel(i)} onClick={() => { c.run(); st.setPalette(false); }}>{c.label}</button>)}
+        {!list.length && <p className="muted sm">没有匹配命令</p>}
       </div>
     </div>
   );
@@ -88,6 +97,13 @@ export default function App() {
   const s = useStore(); const st = useStudio();
   const [layouts, setLayouts] = useState(loadLayouts);
   const [viewMenu, setViewMenu] = useState(false);
+  useEffect(() => {
+    if (!viewMenu) return;
+    const close = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest('.view-menu-wrap')) setViewMenu(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setViewMenu(false); };
+    window.addEventListener('pointerdown', close); window.addEventListener('keydown', esc);
+    return () => { window.removeEventListener('pointerdown', close); window.removeEventListener('keydown', esc); };
+  }, [viewMenu]);
   const layout = layouts[st.desk];
   const setLayout = (next: DockNode) => { const all = { ...layouts, [st.desk]: next }; setLayouts(all); saveLayouts(all); };
   const renderPanel = (p: PanelId) => {
@@ -127,6 +143,7 @@ export default function App() {
   }, [st, s]);
   const m = s.output.metrics;
   const bad = s.output.checks.filter((c) => c.status === 'fail').length;
+  const warnN = s.output.checks.filter((c) => c.status === 'warn').length;
   return (
     <div className="studio">
       <header className="studio-top">
@@ -172,8 +189,8 @@ export default function App() {
             )}
           </span>
           <button className="btn ghost sm" onClick={() => st.setPalette(true)}><Command size={14} /> ⌘K</button>
-          <button className="btn ghost sm" onClick={s.undo} aria-label="撤销"><Undo2 size={15} /></button>
-          <button className="btn ghost sm" onClick={s.redo} aria-label="重做"><Redo2 size={15} /></button>
+          <button className="btn ghost sm" onClick={s.undo} disabled={!s.history.length} aria-label="撤销" title="撤销 (Ctrl+Z)"><Undo2 size={15} /></button>
+          <button className="btn ghost sm" onClick={s.redo} disabled={!s.future.length} aria-label="重做" title="重做 (Ctrl+Shift+Z)"><Redo2 size={15} /></button>
           <button className="btn ghost sm" onClick={() => { s.saveProject(s.input.scenario); s.toastMsg('已保存工程'); }}><Save size={14} /> 保存</button>
           <button className="btn ghost sm" onClick={s.toggleTheme} aria-label="主题">{s.theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}</button>
         </div>
@@ -183,19 +200,33 @@ export default function App() {
           <button className={st.tool === 'select' ? 'on' : ''} title="选择 (V)" onClick={() => st.setTool('select')}><MousePointer2 size={17} /></button>
           <button className={st.tool === 'wire' ? 'on' : ''} title="手绘铜排 (W)" data-testid="rail-wire" onClick={() => st.setTool('wire')}><PenLine size={17} /></button>
           <button className={st.tool === 'measure' ? 'on' : ''} title="测量 (M)" onClick={() => st.setTool('measure')}><Ruler size={17} /></button>
-          <button title="选择电芯" onClick={() => st.setCellPicker(true)}><Box size={17} /></button>
+          <button title="选择电芯" onClick={() => st.setCellPicker(true)}><BatteryCharging size={17} /></button>
           <button title="命令搜索 (⌘K)" onClick={() => st.setPalette(true)}><Search size={17} /></button>
+          <div className="rail-sep" />
+          {([
+            ['viewport', Box], ['layers', Layers], ['properties', SlidersHorizontal], ['health', ClipboardCheck],
+            ['intake', Inbox], ['quote', Receipt], ['demo', MonitorPlay], ['workshop', Factory], ['projects', FolderOpen],
+          ] as [PanelId, typeof Box][]).map(([p, Icon]) => {
+            const on = hasPanel(layout, p);
+            return (
+              <button key={p} className={on ? 'on' : ''} data-testid={`activity-${p}`}
+                title={`${on ? '关闭' : '打开'}${PANEL_TITLES[p]}面板`} aria-pressed={on}
+                onClick={() => setLayout(on ? closePanel(layout, p) : openPanel(layout, p))}>
+                <Icon size={17} />
+              </button>
+            );
+          })}
         </aside>
         <main className="dock-area">
           <DockView node={layout} root={layout} renderPanel={renderPanel} onChange={setLayout} />
         </main>
       </div>
       <footer className="studio-status" data-testid="status-bar">
-        <span className={bad ? 'bad' : 'ok'}>{st.started ? (bad ? `${bad} 项体检不通过` : '无干涉 · 体检通过') : '空画布'}</span>
+        <span className={bad ? 'bad' : warnN ? 'warn' : 'ok'}>{st.started ? (bad ? `${bad} 项体检不通过` : warnN ? `体检通过 · ${warnN} 项警告` : '无干涉 · 体检通过') : '空画布'}</span>
         {st.started && <span>{m.cellCount} 支 · 外形 {fmt(m.packWidthMm, 0)}×{fmt(m.packDepthMm, 0)}×{fmt(m.packHeightMm, 0)}mm · {fmt(m.energyKwh, 2)}kWh</span>}
         <span>引擎：TypeScript</span>
         {s.lastSavedAt && <span>已自动保存 {s.lastSavedAt}</span>}
-        <span className="muted">拖面板页签可停靠/合并 · 双击页签折叠</span>
+        <span className="muted">拖面板页签可停靠/合并 · 左侧活动栏开关面板</span>
       </footer>
       <input id="studio-import" type="file" accept=".json,.step,.stp,.stl" hidden onChange={async (e) => {
         const f = e.target.files?.[0]; if (!f) return;
