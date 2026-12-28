@@ -36,7 +36,7 @@ export function ViewportPanel() {
           <button key={v} className="btn ghost sm" onClick={() => s.setView(v)}>{{ iso: '等轴', front: '前', top: '顶', left: '左', right: '右', fit: '适配' }[v]}</button>
         ))}
         <span className="chip accent" data-testid="sp-summary">{input.series}S{input.parallel}P · {s.output.metrics.cellCount} 支 · {fmt(s.output.metrics.voltageV, 1)}V {fmt(s.output.metrics.capacityAh, 0)}Ah</span>
-        {dragLabel && <span className="chip warn-chip">{dragLabel}</span>}
+        {(dragLabel || st.tool === 'wire') && <span className="chip warn-chip wire-status" data-testid="wire-status">{dragLabel ?? '手绘铜排：① 点一颗电芯的端子 A（绿环）→ ② 点空白落拐点（可选）→ ③ 点端子 B 完成 · Esc/右键取消'}</span>}
       </div>
       <div className="viewport-scene">
         <PackScene input={input} output={s.output} explode={0} shellColor={s.shellColor} logoText={s.logoText}
@@ -65,7 +65,7 @@ export function ViewportPanel() {
             s.updateInput({ enclosure: { ...input.enclosure, [key]: value } });
           }}
           onDeleteSegment={(id) => s.updateInput({ wiring: { removedSegmentIds: [...(input.wiring?.removedSegmentIds ?? []), id], manualLinks: input.wiring?.manualLinks ?? [] } })}
-          onManualLink={(from, to, waypoints, dims) => s.updateInput({ wiring: { removedSegmentIds: input.wiring?.removedSegmentIds ?? [], manualLinks: [...(input.wiring?.manualLinks ?? []), { fromCell: from, toCell: to, waypoints, widthMm: dims?.widthMm, thicknessMm: dims?.thicknessMm }] } })}
+          onManualLink={(from, to, waypoints, dims) => { s.updateInput({ wiring: { removedSegmentIds: input.wiring?.removedSegmentIds ?? [], manualLinks: [...(input.wiring?.manualLinks ?? []), { fromCell: from, toCell: to, waypoints, widthMm: dims?.widthMm, thicknessMm: dims?.thicknessMm }] } }); s.toastMsg(`手绘铜排已落线：#${from + 1} → #${to + 1}，已进校核与 BOM`); }}
           handWidthMm={input.busbar.widthMm} handThicknessMm={input.busbar.thicknessMm}
           selectedComponent={s.selectedComponent} onSelectComponent={(id) => { s.set({ selectedComponent: id }); if (id) st.setActiveLayer('components'); }}
           onComponentMove={(id, face, uMm, vMm) => s.updateInput({ components: (input.components ?? []).map((c) => c.id === id ? { ...c, face, uMm, vMm } : c) })}
@@ -143,10 +143,14 @@ export function PropertiesPanel() {
             {Object.entries(MATERIAL_META).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></Field>
           <Field label="宽度"><Num value={input.busbar.widthMm} suffix="mm" onChange={(v) => s.updateInput({ busbar: { ...input.busbar, widthMm: v } })} /></Field>
           <Field label="厚度"><Num value={input.busbar.thicknessMm} step={0.1} suffix="mm" onChange={(v) => s.updateInput({ busbar: { ...input.busbar, thicknessMm: v } })} /></Field>
-          <button className="btn sm" data-testid="tool-wire" onClick={() => st.setTool(st.tool === 'wire' ? 'select' : 'wire')}>
+          <button className={st.tool === 'wire' ? 'btn sm' : 'btn primary sm'} data-testid="tool-wire" onClick={() => { const entering = st.tool !== 'wire'; st.setTool(entering ? 'wire' : 'select'); if (entering) s.setView('iso'); }}>
             {st.tool === 'wire' ? '退出手绘' : '手绘铜排（点端子 A→拐点→端子 B）'}</button>
           <button className="btn sm" onClick={() => s.updateInput({ wiring: { removedSegmentIds: [], manualLinks: [] } })}>恢复自动走线</button>
-          <p className="muted sm">手绘段 {(input.wiring?.manualLinks ?? []).length} 条，与自动走线同等进载流校核与 BOM。</p>
+          <p className="muted sm" data-testid="manual-count">手绘段 {(input.wiring?.manualLinks ?? []).length} 条，与自动走线同等进载流校核与 BOM。</p>
+          {(input.wiring?.manualLinks ?? []).map((l, i) => (
+            <div key={i} className="layer-row"><span className="layer-name">手绘 #{l.fromCell + 1} → #{l.toCell + 1}{l.waypoints?.length ? ` · ${l.waypoints.length} 拐点` : ''} · {l.widthMm ?? input.busbar.widthMm}×{l.thicknessMm ?? input.busbar.thicknessMm}mm</span>
+              <button className="icon-btn" aria-label="删除手绘段" onClick={() => s.updateInput({ wiring: { removedSegmentIds: input.wiring?.removedSegmentIds ?? [], manualLinks: (input.wiring?.manualLinks ?? []).filter((_, j) => j !== i) } })}><Trash2 size={14} /></button></div>
+          ))}
         </>}
         {layer === 'bms' && input.bms && <>
           <Field label="贴面"><select value={input.bms.face} onChange={(e) => s.updateInput({ bms: { ...input.bms!, face: e.target.value as Face } })}>

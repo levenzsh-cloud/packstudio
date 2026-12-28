@@ -122,7 +122,7 @@ export function weldTexture(size = 256): THREE.CanvasTexture {
 /** 支架/环氧盖板孔板：单孔 tile，repeat=列×行，alphaTest 镂空。 */
 export function holePlateTexture(kind: 'bracket' | 'epoxy', prismatic: boolean, size = 128): THREE.CanvasTexture {
   const tex = make(size, size, (c, w, h) => {
-    c.fillStyle = kind === 'bracket' ? '#262b33' : '#d9a441'; c.fillRect(0, 0, w, h);
+    c.fillStyle = kind === 'bracket' ? '#262b33' : '#c9a86a'; c.fillRect(0, 0, w, h);
     if (kind === 'bracket') { // 哑光塑料微噪
       const r = rnd(31);
       for (let i = 0; i < 500; i++) { c.fillStyle = 'rgba(255,255,255,.05)'; c.fillRect(r() * w, r() * h, 1.5, 1.5); }
@@ -181,4 +181,59 @@ export function meterTexture(kind: 'voltmeter' | 'display', size = 384): THREE.C
     c.fillStyle = 'rgba(56,189,248,.25)'; c.fillRect(w * 0.1, h * 0.84, w * 0.8, h * 0.07);
     c.fillStyle = '#3ecf6e'; c.fillRect(w * 0.1, h * 0.84, w * 0.72, h * 0.07);
   });
+}
+
+/** 粗糙度/凹凸噪声图（灰度，linear 空间）：喷塑/磨砂表面微观起伏。 */
+export function noiseBumpTexture(size = 256, contrast = 0.5): THREE.CanvasTexture {
+  const tex = make(size, size, (c, w, h) => {
+    c.fillStyle = '#808080'; c.fillRect(0, 0, w, h);
+    const r = rnd(2468);
+    for (let i = 0; i < 14000; i++) {
+      const v = 128 + (r() - 0.5) * 255 * contrast;
+      c.fillStyle = `rgb(${v|0},${v|0},${v|0})`;
+      c.fillRect(r() * w, r() * h, 1.6, 1.6);
+    }
+  });
+  tex.colorSpace = THREE.NoColorSpace;
+  return tex;
+}
+/** 拉丝粗糙度图：水平细纹（方壳/铭牌各向异性感）。 */
+export function brushedRoughTexture(size = 256): THREE.CanvasTexture {
+  const tex = make(size, size, (c, w, h) => {
+    c.fillStyle = '#5a5a5a'; c.fillRect(0, 0, w, h);
+    const r = rnd(8642);
+    for (let i = 0; i < 1600; i++) {
+      const v = 60 + r() * 90;
+      c.strokeStyle = `rgb(${v|0},${v|0},${v|0})`;
+      const y = r() * h; c.beginPath(); c.moveTo(0, y); c.lineTo(w, y + (r() - 0.5) * 1.5); c.stroke();
+    }
+  });
+  tex.colorSpace = THREE.NoColorSpace;
+  return tex;
+}
+/** 工作台面：深灰哑光 + 细微划痕（场景参照，模型不漂浮）。 */
+export function benchTexture(size = 512): THREE.CanvasTexture {
+  return make(size, size, (c, w, h) => {
+    c.fillStyle = '#4b525c'; c.fillRect(0, 0, w, h);
+    const r = rnd(1123);
+    for (let i = 0; i < 9000; i++) {
+      c.fillStyle = r() > 0.5 ? 'rgba(255,255,255,.05)' : 'rgba(0,0,0,.14)';
+      c.fillRect(r() * w, r() * h, 1.6, 1.6);
+    }
+    for (let i = 0; i < 60; i++) {
+      c.strokeStyle = 'rgba(200,210,220,.07)'; c.lineWidth = 1;
+      const x = r() * w, y = r() * h;
+      c.beginPath(); c.moveTo(x, y); c.lineTo(x + (r() - 0.5) * 160, y + (r() - 0.5) * 30); c.stroke();
+    }
+  });
+}
+/** 背景竖向渐变（质感档影棚感）。 */
+export function gradientTexture(top: string, mid: string, bottom: string): THREE.CanvasTexture {
+  const tex = make(16, 512, (c, w, h) => {
+    const g = c.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, top); g.addColorStop(0.55, mid); g.addColorStop(1, bottom);
+    c.fillStyle = g; c.fillRect(0, 0, w, h);
+  });
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
 }

@@ -443,3 +443,5 @@ body.dock-dragging canvas{pointer-events:none}
   .top-actions{margin-left:auto}
   .studio-status .muted{display:none}
 }
+
+.wire-status { pointer-events: none; }

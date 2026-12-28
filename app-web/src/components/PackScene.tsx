@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { brushedTexture, cellSleeveTexture, holePlateTexture, meterTexture, nameplateTexture, pcbTexture, powderTexture, radialTexture, weldTexture } from '../renderTextures';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
+import { benchTexture, brushedRoughTexture, brushedTexture, cellSleeveTexture, gradientTexture, holePlateTexture, meterTexture, nameplateTexture, noiseBumpTexture, pcbTexture, powderTexture, radialTexture, weldTexture } from '../renderTextures';
 import { MATERIAL_META, normInput, type DesignInput, type DesignOutput, type Face } from '../types';
 import type { RefInfo } from '../importRef';
 import type { ViewPreset } from '../store';
@@ -112,7 +113,7 @@ export default function PackScene(props: Props) {
     const scene = new THREE.Scene();
     const W = output.metrics.packWidthMm, D = output.metrics.packDepthMm, H = output.metrics.packHeightMm;
     const span = Math.max(W, D, H, 200);
-    const camera = new THREE.PerspectiveCamera(42, 1, 1, 12000);
+    const camera = new THREE.PerspectiveCamera(show ? 35 : 42, 1, 1, 16000); // 质感档长焦压缩透视
     // 取景自动适配：按包络球 + 视口宽高比算距离（修旧版偏近填满画面）
     const fitDist = () => {
       const aspect = Math.max(0.6, (host.clientWidth || 900) / (host.clientHeight || 560));
@@ -139,7 +140,7 @@ export default function PackScene(props: Props) {
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.copy(cb.current.storyT == null && cameraRef.current ? cameraRef.current.target : new THREE.Vector3(0, H * 0.42, 0));
     controls.enableDamping = true; controls.autoRotate = autoRotate; controls.autoRotateSpeed = autoRotateSpeed;
-    if (wiringMode) controls.enableRotate = false; // 接线手绘时不抢旋转
+    if (wiringMode) { controls.enableRotate = false; renderer.domElement.style.cursor = 'crosshair'; } // 接线手绘时不抢旋转
     controls.minPolarAngle = 0;            // 360°：可转到正上方
     controls.maxPolarAngle = Math.PI;      // 360°：可转到底部看底面
     controls.addEventListener('change', () => { cameraRef.current = { pos: camera.position.clone(), target: controls.target.clone() }; });
@@ -160,7 +161,8 @@ export default function PackScene(props: Props) {
     // IBL 环境光（RoomEnvironment 程序化，无外部 HDR 素材）
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environmentIntensity = show ? 0.5 : 0.22;
+    scene.environmentIntensity = show ? 0.55 : 0.22;
+    if (show) { scene.background = gradientTexture('#4a5568', '#2a323e', '#171d26'); scene.fog = new THREE.Fog(0x141a22, span * 4.2, span * 9); }
     scene.add(new THREE.AmbientLight(0xffffff, show ? 0.25 : 0.8));
     const sun = new THREE.DirectionalLight(0xfff2e0, show ? 2.4 : 1.6);
     sun.position.set(span * 0.9, span * 1.5, span * 0.7);
@@ -180,7 +182,21 @@ export default function PackScene(props: Props) {
     (grid.material as THREE.Material).opacity = show ? 0.32 : 0.9;
     scene.add(grid);
     if (show) {
-      // 地面：阴影接收 + 径向辉光/接触暗影（反射感近似，不做真反射保性能）
+      // 工作台参照：哑光台面 + 低清真反射（Reflector 512，>700 芯降级关反射）
+      const bench = new THREE.Mesh(new RoundedBoxGeometry(span * 2.45, 26, span * 2.45, 2, 8),
+        new THREE.MeshStandardMaterial({ map: benchTexture(512), roughness: 0.82, metalness: 0.08, bumpMap: noiseBumpTexture(256, 0.35), bumpScale: 0.6 }));
+      bench.material.map!.repeat.set(3, 3);
+      bench.position.y = -32; bench.receiveShadow = true; scene.add(bench);
+      if (!heavy && output.cells.length <= 320) {
+        const mirror = new Reflector(new THREE.CircleGeometry(span * 1.55, 48), {
+          textureWidth: 256, textureHeight: 256, color: 0x505860,
+        });
+        mirror.rotation.x = -Math.PI / 2; mirror.position.y = -18.6; scene.add(mirror);
+        const mute = new THREE.Mesh(new THREE.CircleGeometry(span * 1.55, 48),
+          new THREE.MeshStandardMaterial({ color: 0x232a33, transparent: true, opacity: 0.78, roughness: 0.9 }));
+        mute.rotation.x = -Math.PI / 2; mute.position.y = -18.4; mute.receiveShadow = true; scene.add(mute);
+      }
+      // 地面：阴影接收 + 径向辉光/接触暗影
       const ground = new THREE.Mesh(new THREE.CircleGeometry(span * 1.9, 48),
         new THREE.ShadowMaterial({ opacity: 0.38 }));
       ground.rotation.x = -Math.PI / 2; ground.position.y = -17.5; ground.receiveShadow = true; scene.add(ground);
@@ -219,15 +235,16 @@ export default function PackScene(props: Props) {
 
     // 电芯（多层/多包，yMm 为层底面）
     const cellGeo = input.cell.form === 'cylindrical'
-      ? new THREE.CylinderGeometry(cellD / 2, cellD / 2, cellH, 20)
+      ? new THREE.CylinderGeometry(cellD / 2, cellD / 2, cellH, show ? 28 : 20)
+      : show ? new RoundedBoxGeometry(cellD, cellH, cellDep, 2, Math.min(5, cellDep * 0.14))
       : new THREE.BoxGeometry(cellD, cellH, cellDep);
     const texSize = heavy ? 256 : 512;
     const cellMat = show
       ? (input.cell.form === 'cylindrical'
-        ? [clip(new THREE.MeshStandardMaterial({ map: cellSleeveTexture(input.cell, texSize), roughness: 0.38, metalness: 0.05 })),
+        ? [clip(new THREE.MeshPhysicalMaterial({ map: cellSleeveTexture(input.cell, texSize), roughness: 0.42, metalness: 0.02, clearcoat: 0.55, clearcoatRoughness: 0.32, bumpMap: noiseBumpTexture(256, 0.18), bumpScale: 0.25 })),
            clip(new THREE.MeshStandardMaterial({ color: 0xd7dde3, roughness: 0.32, metalness: 0.85 })),
            clip(new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.6, metalness: 0.4 }))]
-        : clip(new THREE.MeshStandardMaterial({ map: brushedTexture(texSize), roughness: 0.34, metalness: 0.78 })))
+        : clip(new THREE.MeshStandardMaterial({ map: brushedTexture(texSize), roughness: 0.9, roughnessMap: brushedRoughTexture(256), metalness: 0.82, bumpMap: noiseBumpTexture(256, 0.12), bumpScale: 0.15 })))
       : clip(new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.25 }));
     const inst = new THREE.InstancedMesh(cellGeo, cellMat, Math.max(1, output.cells.length));
     if (show) { inst.castShadow = true; inst.receiveShadow = true; }
@@ -243,7 +260,7 @@ export default function PackScene(props: Props) {
     const ringInst = show && input.cell.form === 'cylindrical'
       ? new THREE.InstancedMesh(new THREE.CylinderGeometry(cellD * 0.34, cellD * 0.34, 2.2, 18),
         new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.1 }), Math.max(1, output.cells.length)) : null;
-    const termGeo = new THREE.BoxGeometry(Math.min(34, cellD * 0.2), 7, Math.min(26, cellDep * 0.42));
+    const termGeo = new RoundedBoxGeometry(Math.min(34, cellD * 0.2), 7, Math.min(26, cellDep * 0.42), 2, 2.5);
     const termPos = show && input.cell.form === 'prismatic'
       ? new THREE.InstancedMesh(termGeo, new THREE.MeshStandardMaterial({ color: 0xdfe5ea, roughness: 0.28, metalness: 0.92 }), Math.max(1, output.cells.length)) : null;
     const termNeg = termPos
@@ -503,7 +520,7 @@ export default function PackScene(props: Props) {
     {
       const bms = input.bms ?? { face: 'back' as Face, widthMm: 150, heightMm: 92, thicknessMm: 12, uMm: 0, vMm: 0, epoxyPad: true };
       const pos = facePoint(bms.face, bms.uMm, bms.vMm, input, H);
-      const pcb = new THREE.Mesh(new THREE.BoxGeometry(bms.widthMm, bms.thicknessMm, bms.heightMm),
+      const pcb = new THREE.Mesh(show ? new RoundedBoxGeometry(bms.widthMm, bms.thicknessMm, bms.heightMm, 2, 3) : new THREE.BoxGeometry(bms.widthMm, bms.thicknessMm, bms.heightMm),
         clip(new THREE.MeshStandardMaterial(show
           ? { map: pcbTexture(heavy ? 256 : 512), roughness: 0.52, metalness: 0.08 }
           : { color: 0x1d6b3c, roughness: 0.6 })));
@@ -701,6 +718,21 @@ export default function PackScene(props: Props) {
       loop.position.copy(pos).add(faceNormal(cut.face).multiplyScalar(3));
       loop.userData.cutoutId = cut.id;
       loop.visible = showCutouts; groups.parts.add(loop); cutLoops.set(cut.id, loop);
+      if (show) { // 开孔真实凹陷：深色内腔面 + 内壁边框（非线框示意）
+        const shape = new THREE.Shape();
+        if (cut.shape === 'circle') shape.absarc(0, 0, cut.widthMm / 2, 0, Math.PI * 2);
+        else if (cut.points?.length) { cut.points.forEach((pt, i) => i ? shape.lineTo(pt.xMm, pt.zMm) : shape.moveTo(pt.xMm, pt.zMm)); shape.closePath(); }
+        else { const w = cut.widthMm / 2, h = cut.heightMm / 2; shape.moveTo(-w, -h); shape.lineTo(w, -h); shape.lineTo(w, h); shape.lineTo(-w, h); shape.closePath(); }
+        const cavity = new THREE.Mesh(new THREE.ShapeGeometry(shape, 24),
+          new THREE.MeshStandardMaterial({ color: 0x0b0e13, roughness: 0.95, metalness: 0.05 }));
+        orientToFace(cavity, cut.face);
+        cavity.position.copy(pos).add(faceNormal(cut.face).multiplyScalar(1.2));
+        cavity.visible = showCutouts; groups.parts.add(cavity);
+        const rim2 = new THREE.Line(loop.geometry, new THREE.LineBasicMaterial({ color: 0x39424f }));
+        orientToFace(rim2 as unknown as THREE.Mesh, cut.face);
+        rim2.position.copy(pos).add(faceNormal(cut.face).multiplyScalar(2.2));
+        rim2.visible = showCutouts; groups.parts.add(rim2);
+      }
       // 开孔拾取代理（不可见盒，板面拖动入口）
       const proxy = new THREE.Mesh(new THREE.BoxGeometry(Math.max(30, cut.widthMm), 26, Math.max(30, cut.heightMm)),
         new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false }));
@@ -719,7 +751,7 @@ export default function PackScene(props: Props) {
       color: highlightCheck === 'str-1' ? '#e05252' : shellColor, transparent: true,
       opacity: highlightCheck === 'str-1' ? 0.34 : enclosureOpacity,
       roughness: show ? 0.62 : 0.25, metalness: show ? 0.18 : 0.4,
-      map: show ? powderTexture(256) : undefined,
+      map: show ? powderTexture(256) : undefined, bumpMap: show ? noiseBumpTexture(256, 0.55) : undefined, bumpScale: 0.9,
       side: THREE.DoubleSide, depthWrite: false,
     }));
     if (show) shellMat.map!.repeat.set(6, 3);
@@ -747,9 +779,9 @@ export default function PackScene(props: Props) {
     lidAsm.visible = showEnclosure;
     groups.lid.add(lidAsm);
     const lidMat = clip(new THREE.MeshStandardMaterial({
-      color: shellColor, transparent: true, opacity: show ? (interactive ? 0.34 : 0.98) : 0.55,
+      color: shellColor, transparent: true, opacity: show ? (interactive ? 0.2 : 0.98) : 0.55,
       roughness: show ? 0.58 : 0.4, metalness: show ? 0.2 : 0.5,
-      map: show ? powderTexture(256) : undefined,
+      map: show ? powderTexture(256) : undefined, bumpMap: show ? noiseBumpTexture(256, 0.55) : undefined, bumpScale: 0.9,
     }));
     const lid = new THREE.Mesh(show
       ? new RoundedBoxGeometry(enc.innerWidthMm + 14, 12, enc.innerDepthMm + 14, 3, 7)
@@ -1028,6 +1060,26 @@ export default function PackScene(props: Props) {
     let drag: Drag | null = null;
     let boxStart: { x: number; y: number } | null = null;
     let wireFrom: number | null = null;
+    // 手绘模式：端子大命中代理（透明球）+ 绿环标记，编号牌/箭头隐藏，端子不再被遮
+    let terminalPick: THREE.InstancedMesh | null = null;
+    if (wiringMode && interactive) {
+      groups.labels.visible = false; groups.arrows.visible = false;
+      groups.busbar.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+        if (m && 'opacity' in m) { m.transparent = true; m.opacity = Math.min(m.opacity ?? 1, 0.38); } });
+      const n = Math.min(output.cells.length, 1200);
+      terminalPick = new THREE.InstancedMesh(
+        new THREE.SphereGeometry(Math.max(11, cellD * 0.38), 10, 8),
+        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }), n);
+      const rings = new THREE.InstancedMesh(
+        new THREE.TorusGeometry(Math.max(9, cellD * 0.34), 1.8, 8, 24),
+        new THREE.MeshBasicMaterial({ color: 0x2fae5f }), n);
+      const m4t = new THREE.Matrix4(); const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0));
+      output.cells.slice(0, n).forEach((c, i) => {
+        m4t.makeTranslation(c.xMm, c.yMm + cellH + 14, c.zMm); terminalPick!.setMatrixAt(i, m4t);
+        m4t.compose(new THREE.Vector3(c.xMm, c.yMm + cellH + 15, c.zMm), q, new THREE.Vector3(1, 1, 1)); rings.setMatrixAt(i, m4t);
+      });
+      scene.add(terminalPick, rings);
+    }
     let wireWaypoints: { xMm: number; zMm: number; yMm?: number }[] = [];
     let hovered: HandleMeta | null = null;
     const setPtr = (e: PointerEvent) => {
@@ -1151,7 +1203,7 @@ export default function PackScene(props: Props) {
         return;
       }
       setPtr(e);
-      const handleHit = ray.intersectObjects(handleMeshes)[0];
+      const handleHit = (wiringMode || measureMode) ? undefined : ray.intersectObjects(handleMeshes)[0];
       const pickHit = (!wiringMode && !measureMode) ? ray.intersectObjects(pickMeshes)[0] : undefined;
       // 组件/开孔/BMS 本体与手柄代理重叠时按射线距离取近者，避免箱体拖面手柄抢组件拖动
       const handleKind = handleHit?.object.userData.handle?.kind as string | undefined;
@@ -1259,7 +1311,7 @@ export default function PackScene(props: Props) {
             const hw = cb.current.handWidthMm ?? input.busbar.widthMm;
             const ht = cb.current.handThicknessMm ?? input.busbar.thicknessMm;
             // 端点吸附：52mm 内最近端子中心
-            let snap: typeof a | null = null; let snapD = 52;
+            let snap: typeof a | null = null; let snapD = Math.max(10, Math.min(26, Math.min(pitchX, pitchZ) * 0.45));
             for (const c of output.cells) {
               if (c.index === wireFrom) continue;
               const d = Math.hypot(c.xMm - pt.x, c.zMm - pt.z);
@@ -1448,6 +1500,7 @@ export default function PackScene(props: Props) {
       }
     };
     const onUp = (e: PointerEvent) => {
+      if (e.button !== 0) return; // 右键只取消手绘，不落点
       if (boxStart) {
         const x1 = Math.min(boxStart.x, e.clientX), x2 = Math.max(boxStart.x, e.clientX);
         const y1 = Math.min(boxStart.y, e.clientY), y2 = Math.max(boxStart.y, e.clientY);
@@ -1472,7 +1525,7 @@ export default function PackScene(props: Props) {
         ? (segHit.object.userData.segmentId as string | undefined)
           ?? (segHit.instanceId !== undefined ? (segHit.object.userData.segIds as string[] | undefined)?.[segHit.instanceId] : undefined)
         : undefined;
-      const cellHit = ray.intersectObject(inst)[0];
+      const cellHit = (terminalPick ? ray.intersectObject(terminalPick)[0] : undefined) ?? ray.intersectObject(inst)[0];
       const cellIndex = cellHit?.instanceId !== undefined ? output.cells[cellHit.instanceId]?.index : undefined;
       if (measureMode) {
         if (cellIndex !== undefined) cb.current.onMeasureCell?.(cellIndex);
@@ -1492,11 +1545,11 @@ export default function PackScene(props: Props) {
           return;
         }
         if (wireFrom !== null) {
-          // 点空白落拐点；靠近端子（52mm）直接吸附完成
+          // 点空白落拐点；靠近端子（按节距吸附半径）直接吸附完成
           const aCell = cellMap.get(wireFrom);
           const pt = rayPlane(e, new THREE.Plane(new THREE.Vector3(0, 1, 0), -(aCell ? aCell.yMm + cellH + 8 : topY + 8)));
           if (pt) {
-            let snap: typeof aCell | null = null; let snapD = 52;
+            let snap: typeof aCell | null = null; let snapD = Math.max(10, Math.min(26, Math.min(pitchX, pitchZ) * 0.45));
             for (const c of output.cells) {
               if (c.index === wireFrom) continue;
               const d = Math.hypot(c.xMm - pt.x, c.zMm - pt.z);
@@ -1584,6 +1637,8 @@ export default function PackScene(props: Props) {
         wireFrom = null; wireWaypoints = []; clearGhost(); cb.current.onDragLabel?.(null);
       }
     };
+    const onCtx = (e: MouseEvent) => { if (wiringMode) { e.preventDefault(); wireFrom = null; wireWaypoints = []; clearGhost(); cb.current.onDragLabel?.('手绘已取消：点端子 A 重新开始，Esc/右键取消'); } };
+    host.addEventListener('contextmenu', onCtx);
     host.addEventListener('dblclick', onDbl);
     host.addEventListener('pointerdown', onDown, true);
     addEventListener('pointermove', onMove);
@@ -1764,6 +1819,7 @@ export default function PackScene(props: Props) {
       cancelAnimationFrame(raf); ro.disconnect(); controls.dispose();
       host.removeEventListener('pointerdown', onDown, true);
       host.removeEventListener('dblclick', onDbl);
+      host.removeEventListener('contextmenu', onCtx);
       removeEventListener('pointermove', onMove);
       removeEventListener('pointerup', onUp);
       removeEventListener('pointercancel', onUp);
@@ -1802,8 +1858,8 @@ export default function PackScene(props: Props) {
     if (logoMatRef.current) {
       const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 128;
       const ctx = canvas.getContext('2d')!;
-      ctx.fillStyle = shellColor; ctx.fillRect(0, 0, 512, 128);
-      ctx.fillStyle = '#ffffff'; ctx.font = 'bold 52px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.clearRect(0, 0, 512, 128);
+      ctx.fillStyle = 'rgba(28,37,48,.88)'; ctx.font = 'bold 52px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(logoText || 'LOGO', 256, 66);
       const tex = new THREE.CanvasTexture(canvas);
       logoMatRef.current.map?.dispose(); logoMatRef.current.map = tex; logoMatRef.current.needsUpdate = true;
