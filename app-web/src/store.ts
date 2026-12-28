@@ -50,7 +50,7 @@ export const useStore = create<State>((set, get) => {
     design(input, get().balanceFixed).then(({ output, mode }) => { if (my === seq) set({ output, engineMode: mode }); });
   };
   return {
-    screen: shared ? 'demo' : 'intake', theme: 'dark',
+    screen: shared ? 'demo' : 'intake', theme: 'light',
     input: initInput, output: designFallback(initInput), engineMode: 'ts', candidates: [],
     req: { customer: '叉车维修厂 · 王工', scenario: '叉车配重箱', voltage: '48', capacity: '200', current: '120', box: '490×575×190', quantity: '10', weightLimit: '', connector: '', delivery: '', note: '配重箱位置，重量要够压得住，冬天也要能启动' },
     balanceFixed: false, selectedSegment: null, view2d: false, explode: 0,

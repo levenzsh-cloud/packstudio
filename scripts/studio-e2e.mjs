@@ -86,6 +86,48 @@ try {
   ok('palette', await page.getByTestId('palette').isVisible());
   await page.keyboard.press('Escape');
 
+
+  // 面板缩放：真实指针拖竖缝（视口变宽）+ 横缝（层级变高）+ 持久化
+  const vpBefore = await page.getByTestId('dock-viewport').boundingBox();
+  const vRes = page.locator('.dock-resizer.v').first();
+  const vb = await vRes.boundingBox();
+  await page.mouse.move(vb.x + vb.width / 2, vb.y + vb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(vb.x - 110, vb.y + vb.height / 2, { steps: 14 });
+  await page.mouse.up(); await page.waitForTimeout(500);
+  const vpAfter = await page.getByTestId('dock-viewport').boundingBox();
+  ok('resize vertical widens viewport', vpAfter.width > vpBefore.width + 60, `${vpBefore.width}->${vpAfter.width}`);
+  const layersBefore = await page.getByTestId('dock-layers').boundingBox();
+  const hRes = page.locator('.dock-resizer.h').first();
+  const hb = await hRes.boundingBox();
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(hb.x + hb.width / 2, hb.y + 90, { steps: 14 });
+  await page.mouse.up(); await page.waitForTimeout(500);
+  const layersAfter = await page.getByTestId('dock-layers').boundingBox();
+  ok('resize horizontal grows layers', layersAfter.height > layersBefore.height + 40, `${layersBefore.height}->${layersAfter.height}`);
+  const canvasBox = await page.locator('.viewport-scene canvas').first().boundingBox();
+  ok('canvas follows panel size', Math.abs(canvasBox.width - vpAfter.width) < 24, `${canvasBox.width} vs ${vpAfter.width}`);
+  await page.reload({ waitUntil: 'networkidle' }); await page.waitForTimeout(1000);
+  const vpReload = await page.getByTestId('dock-viewport').boundingBox();
+  ok('resize persisted', Math.abs(vpReload.width - vpAfter.width) < 6, `${vpAfter.width}->${vpReload.width}`);
+
+  // 面板关闭后经视图菜单重开 + 布局重置
+  await click(page.locator('[data-testid="tab-health"] .dock-x'));
+  await page.waitForTimeout(400);
+  ok('health closed', await page.getByTestId('tab-health').count() === 0);
+  await click(page.getByTestId('view-menu-btn'));
+  await page.waitForTimeout(300);
+  ok('view menu lists panels', await page.getByTestId('view-toggle-health').isVisible());
+  await click(page.getByTestId('view-toggle-health'));
+  await page.waitForTimeout(500);
+  ok('health reopened', await page.getByTestId('tab-health').isVisible());
+  await click(page.getByTestId('view-reset'));
+  await page.waitForTimeout(600);
+  const vpReset = await page.getByTestId('dock-viewport').boundingBox();
+  ok('layout reset restores size', Math.abs(vpReset.width - vpBefore.width) < 24, `${vpReset.width} vs ${vpBefore.width}`);
+  await page.screenshot({ path: '/tmp/studio-after.png' });
+
   console.log(`STUDIO E2E ${pass} assertions green`);
   await browser.close();
 } finally {

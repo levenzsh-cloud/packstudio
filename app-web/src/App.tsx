@@ -1,12 +1,12 @@
 // OpenPack Studio 外壳：顶栏(Workspace 页签+Desk)/左工具栏/停靠区/底栏
 // 来源说明：引擎/3D/演示/报价等资产复制自 pack-engine（旧版尝试），布局与建构流为新项目重构。
 import { useEffect, useMemo, useState } from 'react';
-import { Box, Command, Moon, MousePointer2, PenLine, Plus, Redo2, Ruler, Save, Search, Sun, Undo2, X } from 'lucide-react';
+import { Box, Check, Command, LayoutGrid, Moon, MousePointer2, PenLine, Plus, Redo2, RotateCcw, Ruler, Save, Search, Sun, Undo2, X } from 'lucide-react';
 import { useStore } from './store';
 import { CELL_LIBRARY, fmt, type CellSpec } from './types';
 import { parseRefFile } from './importRef';
 import { DESKS, LAYER_DEFS, useStudio } from './studio/studioStore';
-import { DockView, loadLayouts, saveLayouts, type DockNode, type PanelId } from './studio/dock';
+import { ALL_PANELS, DESK_LAYOUTS, DockView, PANEL_TITLES, closePanel, hasPanel, loadLayouts, openPanel, saveLayouts, type DockNode, type PanelId } from './studio/dock';
 import { HealthPanel, LayersPanel, ProjectsPanel, PropertiesPanel, ViewportPanel, WorkshopPanel } from './studio/panels';
 import Intake from './screens/Intake';
 import Quote from './screens/Quote';
@@ -87,6 +87,7 @@ function Palette() {
 export default function App() {
   const s = useStore(); const st = useStudio();
   const [layouts, setLayouts] = useState(loadLayouts);
+  const [viewMenu, setViewMenu] = useState(false);
   const layout = layouts[st.desk];
   const setLayout = (next: DockNode) => { const all = { ...layouts, [st.desk]: next }; setLayouts(all); saveLayouts(all); };
   const renderPanel = (p: PanelId) => {
@@ -149,6 +150,27 @@ export default function App() {
           ))}
         </nav>
         <div className="top-actions">
+          <span className="view-menu-wrap">
+            <button className="btn ghost sm" data-testid="view-menu-btn" onClick={() => setViewMenu(!viewMenu)}><LayoutGrid size={14} /> 视图</button>
+            {viewMenu && (
+              <div className="view-menu" data-testid="view-menu">
+                {ALL_PANELS.map((p) => {
+                  const on = hasPanel(layout, p);
+                  return (
+                    <button key={p} className="view-menu-item" data-testid={`view-toggle-${p}`}
+                      onClick={() => setLayout(on ? closePanel(layout, p) : openPanel(layout, p))}>
+                      <span className="view-check">{on && <Check size={13} />}</span>{PANEL_TITLES[p]}
+                    </button>
+                  );
+                })}
+                <div className="view-menu-sep" />
+                <button className="view-menu-item" data-testid="view-reset"
+                  onClick={() => { setLayout(structuredClone(DESK_LAYOUTS[st.desk])); setViewMenu(false); }}>
+                  <span className="view-check"><RotateCcw size={13} /></span>重置布局
+                </button>
+              </div>
+            )}
+          </span>
           <button className="btn ghost sm" onClick={() => st.setPalette(true)}><Command size={14} /> ⌘K</button>
           <button className="btn ghost sm" onClick={s.undo} aria-label="撤销"><Undo2 size={15} /></button>
           <button className="btn ghost sm" onClick={s.redo} aria-label="重做"><Redo2 size={15} /></button>

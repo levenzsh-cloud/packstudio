@@ -64,6 +64,16 @@ export function movePanel(root: DockNode, panel: PanelId, targetId: string, zone
 export function closePanel(root: DockNode, panel: PanelId): DockNode {
   return removePanel(root, panel) ?? tabs(['viewport']);
 }
+export function hasPanel(node: DockNode, panel: PanelId): boolean {
+  return node.type === 'tabs' ? node.panels.includes(panel) : node.children.some((c) => hasPanel(c, panel));
+}
+/** 重开已关闭面板：回到默认侧位（右侧新列；根为单组时并入页签）。 */
+export function openPanel(root: DockNode, panel: PanelId): DockNode {
+  if (hasPanel(root, panel)) return root;
+  if (root.type === 'tabs') return { ...root, panels: [...root.panels, panel], active: panel, collapsed: false };
+  return { type: 'row', sizes: [74, 26], children: [root, tabs([panel])] };
+}
+export const ALL_PANELS = Object.keys(PANEL_TITLES) as PanelId[];
 export function setActive(root: DockNode, groupId: string, panel: PanelId): DockNode {
   if (root.type === 'tabs') return root.id === groupId ? { ...root, active: panel, collapsed: false } : root;
   return { ...root, children: root.children.map((c) => setActive(c, groupId, panel)) };
@@ -138,15 +148,20 @@ export function DockView({ node, path = [], renderPanel, onChange, root }: DockP
           {i < node.children.length - 1 && (
             <div className={`dock-resizer ${horizontal ? 'v' : 'h'}`} data-testid="dock-resizer"
               onPointerDown={(e) => {
+                e.preventDefault();
                 const parent = (e.currentTarget.closest('.dock-split') as HTMLElement).getBoundingClientRect();
-                dragRef.current = { start: horizontal ? e.clientX : e.clientY, size: horizontal ? parent.width : parent.height };
+                const origin = horizontal ? e.clientX : e.clientY;
+                const size = horizontal ? parent.width : parent.height;
+                const originRoot = root;
+                dragRef.current = { start: origin, size };
+                document.body.classList.add('dock-resizing');
                 const move = (ev: PointerEvent) => {
                   if (!dragRef.current) return;
-                  const delta = ((horizontal ? ev.clientX : ev.clientY) - dragRef.current.start) / dragRef.current.size * 100;
-                  onChange(resizeSplit(root, path, i, delta));
-                  dragRef.current.start = horizontal ? ev.clientX : ev.clientY;
+                  // 总位移对原始布局计算，避免闭包旧 root 与增量互相覆盖
+                  const delta = ((horizontal ? ev.clientX : ev.clientY) - origin) / size * 100;
+                  onChange(resizeSplit(originRoot, path, i, delta));
                 };
-                const up = () => { dragRef.current = null; window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+                const up = () => { dragRef.current = null; document.body.classList.remove('dock-resizing'); window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
                 window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
               }} />
           )}

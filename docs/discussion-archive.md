@@ -103,3 +103,8 @@
 zhao 决策：旧版视为尝试与资产库；新建 ~/workspace/openpack-studio，按 Desk/Workspace/面板停靠（Opentern 范式，路线 B 但不做 Tauri、重构网页版），空画布逐层建构（选电芯→拖拽规模→逐层添加），计划见 your_files/openpack-studio-plan.md，S0→S6 连续迭代不中断请示。复用：Rust 引擎/WASM/契约/3D 质感/演示叙事/导出/电芯库/logo；不带入四屏/模块长列表/默认示例塞满。本地提交不推远程。
 纯 TS 引擎决策（2026-12-28 zhao）：砍 Rust/WASM，fallbackEngine 升格 app-web/src/engine.ts 正式引擎并补回归测试（scripts/engine-test.mjs）；构建只需 npm；MCP 以后 Node TS；Rust 留旧仓。
 S0–S6 已落地（本地提交 351397d，未推远程）：Desk 停靠/Workspace/空画布选电芯/逐层添加/纯 TS 引擎+测试/报价/演示/车间/键盘流。gate 全绿，studio-e2e 19 断言绿。未验证：Mac 手感与帧率、设计视口相机偏近、webm 实录、1000 电芯性能。
+
+## 9. 面板缩放/重开修复 + Craft 风格换装（2026-12-28 17:30 zhao 提出）
+- 缩放根因：dock 拖动 handler 闭包捕获旧 root 且每帧增量互相覆盖，拖了等于没拖。修复：总位移对原始布局计算、preventDefault、拖动期 canvas 不抢指针、缝宽 9px+hover 提示、最小 8% 钳制；真实指针 e2e 竖/横拖+最小尺寸+持久化断言绿。
+- 面板重开：顶栏「视图」菜单列全部 9 面板勾选显隐，关闭可重开到右侧默认位，布局重置按钮恢复预置 Desk。
+- 样式换装 craft-ai-agents/craft-agents-oss（Apache-2.0，NOTICE 署名）：token 源自其 packages/ui/src/styles/tokens.css——浅色优先 paper #fcfdfe/navigator #f2f3f4、紫 accent #6f49ca、alpha 边框/hover/selected fill、圆角 6/8/12/16、elev 阴影、13px label 字号、system-ui 字体；深色同步其 dark token（#0d0e10/#151618、accent #7e66ca）。默认主题改浅色。
