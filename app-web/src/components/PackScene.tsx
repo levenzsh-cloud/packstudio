@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -8,6 +8,7 @@ import { benchTexture, brushedRoughTexture, brushedTexture, cellSleeveTexture, g
 import { MATERIAL_META, normInput, type DesignInput, type DesignOutput, type Face } from '../types';
 import type { RefInfo } from '../importRef';
 import type { ViewPreset } from '../store';
+import { cadOff, onCadState, requestCad, type CadState } from '../cad/cadClient';
 import { clampDelta, normalizeScreenDir, screenDeltaMm, screenStepCount, snapFaceCoord, snapMm, type Vec2 } from '../dragMath';
 
 const EMPTY_ARR: never[] = [];
@@ -49,7 +50,10 @@ interface Props {
   refOffset?: { x: number; y: number; z: number }; refFlip?: { x: boolean; y: boolean; z: boolean };
   autoRotate?: boolean; autoRotateSpeed?: number; numberStyle?: 'plain' | 'c'; showGravity?: boolean;
   renderMode?: 'engineering' | 'showcase';
-  storyT?: number | null; // 演示叙事时间轴 0..8（整数=步， 小数=步内进度），null=非演示
+  storyT?: number | null;
+  cadEnabled?: boolean; // WASM 实体 CAD（Manifold）替换箱体/盖板/支架/汇流片盒子模型
+  pins?: { id: string; x: number; y: number; z: number; nx: number; ny: number; nz: number; text: string }[];
+  pinMode?: boolean; onPin?: (pin: { x: number; y: number; z: number; nx: number; ny: number; nz: number }) => void; // 演示叙事时间轴 0..8（整数=步， 小数=步内进度），null=非演示
 }
 
 const spriteTexCache = new Map<string, THREE.CanvasTexture>();
@@ -99,6 +103,13 @@ export default function PackScene(props: Props) {
   const shotSeqRef = useRef(0);
   const prevCellsRef = useRef<{ x: number; z: number }[] | null>(null);
   const prevSpanRef = useRef(0);
+  const [cad, setCad] = useState<CadState>({ status: 'off', meshes: [], ms: 0, key: '' });
+  useEffect(() => onCadState(setCad), []);
+  useEffect(() => {
+    if (props.cadEnabled) requestCad(rawInput, output); else cadOff();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.cadEnabled, inputKey, output]);
+  const cadReady = !!props.cadEnabled && cad.status === 'ready' && cad.meshes.length > 0;
 
   useEffect(() => {
     const host = hostRef.current; if (!host) return;
@@ -768,10 +779,10 @@ export default function PackScene(props: Props) {
       ? new RoundedBoxGeometry(enc.innerWidthMm, enc.innerHeightMm, enc.innerDepthMm, 3, Math.min(12, enc.innerHeightMm * 0.06))
       : new THREE.BoxGeometry(enc.innerWidthMm, enc.innerHeightMm, enc.innerDepthMm), shellMat);
     if (show) shell.receiveShadow = true;
-    shell.position.y = enc.innerHeightMm / 2 - 8; shell.visible = showEnclosure; groups.shell.add(shell);
+    shell.position.y = enc.innerHeightMm / 2 - 8; shell.visible = showEnclosure; shell.name = 'shellMesh'; groups.shell.add(shell);
     const edges = new THREE.LineSegments(new THREE.EdgesGeometry(shell.geometry),
       new THREE.LineBasicMaterial({ color: 0x8fa3bf, transparent: true, opacity: 0.75 }));
-    edges.position.copy(shell.position); edges.visible = showEnclosure; groups.shell.add(edges);
+    edges.name = 'shellEdges'; edges.position.copy(shell.position); edges.visible = showEnclosure; groups.shell.add(edges);
     if (enc.shape !== 'rect' && (enc.extensionWidthMm ?? 0) > 0) {
       const ew = enc.extensionWidthMm, ed = enc.extensionDepthMm || enc.innerDepthMm * 0.55;
       const ext = new THREE.Mesh(new THREE.BoxGeometry(ew, enc.innerHeightMm, ed), shellMat);
@@ -909,6 +920,51 @@ export default function PackScene(props: Props) {
       groups.ref.add(holder);
     }
 
+    // WASM 实体 CAD 网格（Manifold CSG）：就绪时替换盒子模型，失败/生成中保留盒子不白屏
+    if (cadReady) {
+      const cadGroup = new THREE.Group(); cadGroup.name = 'cadGroup';
+      const cadMats: Record<string, THREE.MeshStandardMaterial> = {
+        enclosure: (() => { const m = shellMat.clone(); m.side = THREE.FrontSide; clip(m); return m; })(),
+        lid: (() => { const m = lidMat.clone(); m.side = THREE.FrontSide; clip(m); return m; })(),
+        'bracket-top': clip(new THREE.MeshStandardMaterial({ color: 0x2e333b, roughness: 0.82, metalness: 0.05, bumpMap: show ? noiseBumpTexture(256, 0.3) : undefined, bumpScale: 0.4 })),
+        'bracket-bottom': clip(new THREE.MeshStandardMaterial({ color: 0x2e333b, roughness: 0.82, metalness: 0.05 })),
+        busbar: clip(new THREE.MeshStandardMaterial({ color: meta.color, roughness: show ? 0.26 : 0.36, metalness: 0.95, map: show ? weldTexture(128) : undefined })),
+      };
+      for (const m of cad.meshes) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
+        geo.setIndex(new THREE.BufferAttribute(m.index, 1));
+        geo.computeVertexNormals();
+        const mesh = new THREE.Mesh(geo, cadMats[m.id] ?? cadMats.enclosure);
+        mesh.name = 'cad-' + m.id;
+        if (show) { mesh.castShadow = m.id !== 'bracket-top' && m.id !== 'bracket-bottom'; mesh.receiveShadow = true; }
+        if (m.id === 'lid') { mesh.position.y = lidClosed ? 0 : 130; mesh.visible = showEnclosure; }
+        if (m.id === 'enclosure') mesh.visible = showEnclosure;
+        if (m.id === 'busbar') { // 显示放大厚度（STEP/STL 保持真实厚度）
+          const yBase = (input.layers - 1) * (cellH + 14) + cellH + 4;
+          mesh.scale.y = 2.2; mesh.position.y = -yBase * 1.2;
+        }
+        cadGroup.add(mesh);
+      }
+      root.add(cadGroup);
+      // 隐藏被替换的盒子模型（保留提手/螺丝/包角/脚垫等细节件）
+      const shellMesh = groups.shell.getObjectByName('shellMesh'); if (shellMesh) shellMesh.visible = false;
+      const shellEdges = groups.shell.getObjectByName('shellEdges'); if (shellEdges) shellEdges.visible = false;
+      groups.lid.traverse((o) => { if (o.name === 'lidMesh') o.visible = false; });
+      groups.bottom.visible = false; groups.bracketTop.visible = false;
+      groups.busbar.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.userData.segmentId && !String(o.userData.segmentId).startsWith('main')) o.visible = false; });
+    }
+    // Pin-to-Edit 锚定批注：球标 + 引线 + 文字牌，锚点随场景重建保持
+    for (const pin of props.pins ?? []) {
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(7, 18, 14),
+        new THREE.MeshStandardMaterial({ color: 0x6f49ca, emissive: 0x2a1660, roughness: 0.35 }));
+      ball.position.set(pin.x, pin.y, pin.z); ball.name = 'pin-' + pin.id;
+      const tip = new THREE.Vector3(pin.x + pin.nx * 64, pin.y + pin.ny * 64 + 26, pin.z + pin.nz * 64);
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([ball.position.clone(), tip]),
+        new THREE.LineBasicMaterial({ color: 0x6f49ca }));
+      const sp = textSprite(pin.text || '批注', 0.72, '#cbb8ff'); sp.position.copy(tip).add(new THREE.Vector3(0, 18, 0));
+      groups.labels.add(ball, line, sp);
+    }
     // 手柄：拖箭头（绿±X/蓝±Z/红+Y）+ 琥珀角点 + 箱体拖面（绿）
     // 每个手柄带不可见大命中代理（约 3-6 倍视觉尺寸），射线只测代理，
     // 且优先于电芯/箱体（点选逻辑在 pointerup，拖拽在 capture 阶段拦截）。
@@ -1530,6 +1586,15 @@ export default function PackScene(props: Props) {
       if (drag) { endDrag(true); return; }
       if (Date.now() - downAt > 900 || Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 7 || !interactive || e.target !== renderer.domElement) return;
       setPtr(e);
+      if (cb.current.pinMode) {
+        const hit = ray.intersectObjects([groups.cells, groups.shell, groups.lid, groups.bracketTop, groups.busbar, root], true)
+          .find((h) => (h.object as THREE.Mesh).isMesh && h.face && h.object.visible);
+        if (hit?.face) {
+          const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize();
+          cb.current.onPin?.({ x: hit.point.x, y: hit.point.y, z: hit.point.z, nx: n.x, ny: n.y, nz: n.z });
+        }
+        return;
+      }
       const segHit = ray.intersectObjects(busbarMeshes)[0];
       const segHitId = segHit
         ? (segHit.object.userData.segmentId as string | undefined)
@@ -1847,7 +1912,7 @@ export default function PackScene(props: Props) {
     interactive, viewPreset, showEnclosure, enclosureEdit, showLabels, showNumbers, showBusbar,
     wiringMode, measureMode, measureCells, selectedCells, sectionPct, screenshotSeq, selectedComponent, selectedCutout, lidClosed,
     ctrlCells, showCells, showBracket, showCutouts, showLeads, JSON.stringify(refOffset), JSON.stringify(refFlip),
-    autoRotate, autoRotateSpeed, numberStyle, showGravity, renderMode]);
+    autoRotate, autoRotateSpeed, numberStyle, showGravity, renderMode, cadReady, cad.key, JSON.stringify(props.pins ?? [])]);
 
   useEffect(() => {
     const g = groupsRef.current; if (!g.lid || props.storyT != null) return;

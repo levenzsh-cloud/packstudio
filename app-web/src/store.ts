@@ -29,7 +29,8 @@ interface State {
   selectedComponent: string | null; selectedCutout: string | null; lidClosed: boolean;
   showCells: boolean; showBracket: boolean; showCutouts: boolean; showLeads: boolean;
   refOffset: { x: number; y: number; z: number }; refFlip: { x: boolean; y: boolean; z: boolean };
-  ctrlCells: number[]; renderMode: 'engineering' | 'showcase'; fontScale: number; buildMode: 'manual' | 'array'; autoRotate: boolean; autoRotateSpeed: number; numberStyle: 'plain' | 'c'; showGravity: boolean; lastSavedAt: string | null;
+  ctrlCells: number[]; cadEnabled: boolean; pinMode: boolean;
+  pins: { id: string; x: number; y: number; z: number; nx: number; ny: number; nz: number; text: string }[]; renderMode: 'engineering' | 'showcase'; fontScale: number; buildMode: 'manual' | 'array'; autoRotate: boolean; autoRotateSpeed: number; numberStyle: 'plain' | 'c'; showGravity: boolean; lastSavedAt: string | null;
   setScreen: (s: Screen) => void; toggleTheme: () => void;
   updateInput: (patch: Partial<DesignInput>) => void; setInput: (i: DesignInput) => void;
   setReq: (patch: Partial<Requirement>) => void; refreshCandidates: () => void;
@@ -65,7 +66,7 @@ export const useStore = create<State>((set, get) => {
     selectedComponent: null, selectedCutout: null, lidClosed: true,
   showCells: true, showBracket: true, showCutouts: true, showLeads: true,
   refOffset: { x: 0, y: 0, z: 0 }, refFlip: { x: false, y: false, z: false },
-  ctrlCells: [], renderMode: 'engineering', fontScale: 1, buildMode: 'array', autoRotate: false, autoRotateSpeed: 1, numberStyle: 'plain', showGravity: false, lastSavedAt: null,
+  ctrlCells: [], cadEnabled: true, pinMode: false, pins: loadJson('openpack.pins.v1', []), renderMode: 'engineering', fontScale: 1, buildMode: 'array', autoRotate: false, autoRotateSpeed: 1, numberStyle: 'plain', showGravity: false, lastSavedAt: null,
     customCells: loadJson('packengine.customCells.v1', []),
     presets: loadJson('packengine.presets.v1', []),
     aiConfig: loadJson('packengine.aiConfig.v1', { baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-4o-mini' }),

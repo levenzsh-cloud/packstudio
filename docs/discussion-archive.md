@@ -122,3 +122,8 @@ S0–S6 已落地（本地提交 351397d，未推远程）：Desk 停靠/Workspa
 - 箱体层属性新增箱体/盖板透明度滑杆（0–100%），存入方案 enclosure.opacity/lidOpacity，工程/质感双档实时生效（增量更新不重建场景），演示叙事仍自管透明度。
 - 组件默认面是组件库内部预设（铭牌/电压表/断路器/接口/显示屏/接插件/急停=前面，泄压阀/提手槽/熔断器=顶面），此前只能 3D 拖拽换面、列表显示英文 front/top。现属性面板选中组件可改贴面（前/后/左/右/顶/底中文）与 u/v，换面按相对位置映射+钳制不越界，朝向自动；新加组件自动生成关联开孔（铭牌表面贴装除外）并随移动/换面同步进 DXF，旧组件换面时补建，删除组件连带删开孔。
 - 验证：web-logic 53 断言（含换面映射/钳制/透明度持久化），opacity-face-e2e 13 断言绿，gate 全绿。
+
+## 10. WASM 参数化分支（2026-12-28 20:38 zhao 授权）
+先逼真版后切分支：wasm-parametric 本地分支，逼真度对标 open3dbuilds.com（参考公开效果，未抄代码资产；其栈 Next+R3F/drei+Manifold/Replicad 双内核+MuJoCo，MIT）。
+选型实测：Manifold WASM 588KB Apache-2.0 初始化 30ms、无 STEP；Replicad+OCCT WASM 22MB MIT/LGPL、STEP AP242、支架 208 孔 3D 布尔 43s/2D 轮廓拉伸 14s。定混合双内核：Manifold 设计时实体显示+STL 懒加载，Replicad 仅 STEP 导出时懒加载，单一 CSG 规格树喂双内核。
+实现：spec.ts 规格树（箱体圆角+螺丝柱+开孔 CSG、盖板翻边裙+螺丝孔、支架真实孔阵列、汇流片真实厚度）；Manifold Worker 平板 2D 布尔加速（示例生成 10s→2.8s）；防抖/缓存/状态 chip/失败回退盒子；STEP AP242 Worker+回读包络；车间包纳入 cad/ STL+STEP；Pin-to-Edit 点表面锚定坐标+法线批注。详见 docs/wasm-branch.md。

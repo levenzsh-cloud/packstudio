@@ -2,3 +2,7 @@ OpenPack Studio
 UI design tokens adapted from Craft Agents (craft-ai-agents/craft-agents-oss),
 Copyright 2026 Craft Docs Ltd., licensed under Apache License 2.0.
 https://github.com/craft-ai-agents/craft-agents-oss
+
+Parametric CAD: Manifold-3D (Apache License 2.0, https://github.com/elalish/manifold),
+Replicad (MIT, https://replicad.xyz) with OpenCASCADE (LGPL-2.1, https://dev.opencascade.org),
+loaded lazily in Web Workers for solid modelling and STEP AP242 export.

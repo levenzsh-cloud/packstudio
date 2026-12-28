@@ -1,5 +1,5 @@
 // Studio 面板：视口/层级/属性/体检/车间/工程库（复用旧资产 PackScene 与导出）
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import JSZip from 'jszip';
 import { Box, Download, Eye, EyeOff, FileUp, FolderOpen, Lock, LockOpen, Plus, Sparkles, Trash2 } from 'lucide-react';
 import PackScene from '../components/PackScene';
@@ -8,6 +8,8 @@ import { useStore } from '../store';
 import { download, encodeShare } from '../share';
 import { COMPONENT_LIBRARY, FACES, FACE_LABEL, MATERIAL_META, fmt, money, remapFaceUV, type BusbarMaterial, type Cutout, type Face, type PackComponent } from '../types';
 import { LAYER_DEFS, useStudio, type LayerId } from './studioStore';
+import { cadState, meshesToStl, onCadState, requestCad, type CadState } from '../cad/cadClient';
+import { exportStep } from '../cad/stepClient';
 
 const NO_CUTOUT = new Set(['nameplate']); // 铭牌表面贴装，不开孔
 const compCutout = (comp: PackComponent): Cutout => ({
@@ -27,6 +29,8 @@ const syncCutouts = (cutouts: Cutout[], comp: PackComponent): Cutout[] => {
 export function ViewportPanel() {
   const s = useStore(); const st = useStudio();
   const [dragLabel, setDragLabel] = useState<string | null>(null);
+  const [cad, setCad] = useState<CadState>(cadState());
+  useEffect(() => onCadState(setCad), []);
   const input = s.input;
   if (!st.started) {
     return (
@@ -50,6 +54,17 @@ export function ViewportPanel() {
         {(['iso', 'front', 'top', 'left', 'right', 'fit'] as const).map((v) => (
           <button key={v} className="btn ghost sm" onClick={() => s.setView(v)}>{{ iso: '等轴', front: '前', top: '顶', left: '左', right: '右', fit: '适配' }[v]}</button>
         ))}
+        <button className={`btn sm ${s.cadEnabled ? 'primary' : ''}`} data-testid="cad-toggle"
+          title="WASM 参数化实体（Manifold CSG）：箱体/盖板/支架/汇流片真实实体，懒加载"
+          onClick={() => s.set({ cadEnabled: !s.cadEnabled })}>实体 CAD</button>
+        <button className={`btn sm ${s.pinMode ? 'primary' : ''}`} data-testid="pin-toggle"
+          title="Pin-to-Edit：点 3D 表面锚定批注（坐标+法线）"
+          onClick={() => s.set({ pinMode: !s.pinMode })}>批注 Pin</button>
+        {s.cadEnabled && <span className="chip" data-testid="cad-status">{
+          cad.status === 'loading' ? '实体生成中…' : cad.status === 'ready'
+            ? `实体就绪 ${cad.meshes.length} 件 · ${cad.meshes.reduce((a, m) => a + m.tris, 0)} 三角面${cad.ms ? ` · ${cad.ms}ms` : ''}`
+            : cad.status === 'error' ? `实体失败（已回退盒子）：${cad.error}` : '实体待生成'}</span>}
+        {s.pinMode && <span className="chip warn-chip" data-testid="pin-status">点任意表面落批注锚点</span>}
         <span className="chip accent" data-testid="sp-summary">{input.series}S{input.parallel}P · {s.output.metrics.cellCount} 支 · {fmt(s.output.metrics.voltageV, 1)}V {fmt(s.output.metrics.capacityAh, 0)}Ah</span>
         {(dragLabel || st.tool === 'wire') && <span className="chip warn-chip wire-status" data-testid="wire-status">{dragLabel ?? '手绘铜排：① 点一颗电芯的端子 A（绿环）→ ② 点空白落拐点（可选）→ ③ 点端子 B 完成 · Esc/右键取消'}</span>}
       </div>
@@ -65,6 +80,12 @@ export function ViewportPanel() {
           selectedCells={s.selectedCells} sectionPct={s.sectionPct} screenshotSeq={s.screenshotSeq}
           showCells={s.showCells} showBracket={s.showBracket} showCutouts={s.showCutouts} showLeads={s.showLeads}
           lidClosed={s.lidClosed} ctrlCells={s.ctrlCells}
+          cadEnabled={s.cadEnabled} pins={s.pins} pinMode={s.pinMode}
+          onPin={(pin) => {
+            const pins = [...s.pins, { ...pin, id: Date.now().toString(36), text: `批注 ${s.pins.length + 1}` }];
+            localStorage.setItem('openpack.pins.v1', JSON.stringify(pins));
+            s.set({ pins, pinMode: false }); s.toastMsg('批注已锚定（坐标+法线已记录）');
+          }}
           onMeasureCell={(i) => s.set({ measureCells: s.measureCells.length >= 2 ? [i] : [...s.measureCells, i] })}
           onBoxSelect={(ids) => s.set({ selectedCells: ids })}
           onToggleCellSelect={(i) => s.set({ selectedCells: s.selectedCells.includes(i) ? s.selectedCells.filter((x) => x !== i) : [...s.selectedCells, i] })}
@@ -265,9 +286,43 @@ export function HealthPanel() {
 
 export function WorkshopPanel() {
   const s = useStore(); const out = s.output;
+  const [cad, setCad] = useState<CadState>(cadState());
+  const [stepBusy, setStepBusy] = useState('');
+  useEffect(() => onCadState(setCad), []);
+  const ensureCad = async () => {
+    if (cadState().status === 'ready') return cadState().meshes;
+    requestCad(s.input, out);
+    return new Promise<import('../cad/manifoldWorker').CadMesh[]>((resolve, reject) => {
+      const off = onCadState((st) => {
+        if (st.status === 'ready') { off(); resolve(st.meshes); }
+        else if (st.status === 'error') { off(); reject(new Error(st.error)); }
+      });
+      setTimeout(() => { off(); reject(new Error('实体生成超时')); }, 60000);
+    });
+  };
+  const stepAll = async () => {
+    setStepBusy('STEP 生成中（Replicad 懒加载，支架孔阵列约需十余秒）…');
+    try {
+      const r = await exportStep(s.input, out, true);
+      download(`openpack-${s.input.series}S${s.input.parallel}P.step`, r.text, 'application/step');
+      s.toastMsg(`STEP AP242 已导出 ${(r.bytes / 1024).toFixed(0)}KB · 回读包络 ${r.readback ? r.readback.bounds.map((b) => b.map((v) => Math.round(v)).join(',')).join(' → ') : '未验'}`);
+      setStepBusy(`STEP 完成：${r.parts.join('、')} · ${(r.bytes / 1048576).toFixed(2)}MB · ${r.ms}ms · AP242=${r.ap242}`);
+    } catch (e) { setStepBusy(`STEP 失败：${e instanceof Error ? e.message : String(e)}`); }
+  };
+  const stlCad = async () => {
+    try { download('openpack-cad.stl', meshesToStl(await ensureCad()), 'model/stl'); s.toastMsg('实体 STL 已导出'); }
+    catch (e) { s.toastMsg(`STL 失败：${e instanceof Error ? e.message : String(e)}`); }
+  };
   const zipAll = async () => {
     const zip = new JSZip();
     zip.file('enclosure.dxf', out.exports.dxf); zip.file('pack.stl', out.exports.stl);
+    try {
+      const meshes = await ensureCad();
+      zip.file('cad/openpack-cad.stl', meshesToStl(meshes));
+      for (const m of meshes) zip.file(`cad/${m.id}-${m.label}.stl`, meshesToStl([m]));
+      const r = await exportStep(s.input, out, false);
+      zip.file(`cad/openpack-${s.input.series}S${s.input.parallel}P.step`, r.text);
+    } catch { zip.file('cad/实体生成失败.txt', 'WASM 实体生成失败，车间包其余文件不受影响'); }
     zip.file('bom.csv', out.exports.bomCsv); zip.file('report.html', out.exports.reportHtml);
     zip.file('busbar-template.html', out.exports.busbarTemplateHtml); zip.file('project.json', out.exports.projectJson);
     download('openpack-workshop.zip', await zip.generateAsync({ type: 'blob' }), 'application/zip');
@@ -278,6 +333,21 @@ export function WorkshopPanel() {
       <button className="btn primary full" onClick={() => void zipAll()}><Download size={15} /> 下载车间包 ZIP</button>
       <button className="btn full" onClick={() => download('enclosure-unfold.dxf', out.exports.dxf, 'application/dxf')}>钣金展开 + 开孔 DXF</button>
       <button className="btn full" onClick={() => download('pack.stl', out.exports.stl)}>3D 模型 STL</button>
+      <button className="btn full" data-testid="export-step" disabled={stepBusy.startsWith('STEP 生成')} onClick={() => void stepAll()}>实体 STEP AP242（箱体/盖板/支架/汇流片）</button>
+      <button className="btn full" data-testid="export-cad-stl" onClick={() => void stlCad()}>实体 STL（Manifold CSG）</button>
+      {stepBusy && <p className="muted sm" data-testid="step-status">{stepBusy}</p>}
+      <p className="muted sm">实体状态：{cad.status}{cad.status === 'ready' ? ` · ${cad.meshes.map((m) => `${m.label} ${m.tris} 面`).join('、')}` : ''}</p>
+      {s.pins.length > 0 && <>
+        <h3 style={{ marginTop: 14 }}>批注 Pin（{s.pins.length}）</h3>
+        {s.pins.map((pin) => (
+          <div key={pin.id} className="layer-row">
+            <input className="layer-name" value={pin.text} aria-label="批注文字"
+              onChange={(e) => { const pins = s.pins.map((x) => x.id === pin.id ? { ...x, text: e.target.value } : x); localStorage.setItem('openpack.pins.v1', JSON.stringify(pins)); s.set({ pins }); }} />
+            <span className="muted sm">[{pin.x.toFixed(0)},{pin.y.toFixed(0)},{pin.z.toFixed(0)}] n[{pin.nx.toFixed(2)},{pin.ny.toFixed(2)},{pin.nz.toFixed(2)}]</span>
+            <button className="icon-btn" aria-label="删除批注" onClick={() => { const pins = s.pins.filter((x) => x.id !== pin.id); localStorage.setItem('openpack.pins.v1', JSON.stringify(pins)); s.set({ pins }); }}><Trash2 size={14} /></button>
+          </div>
+        ))}
+      </>}
       <button className="btn full" onClick={() => download('bom.csv', out.exports.bomCsv, 'text/csv')}>BOM CSV</button>
       <button className="btn full" onClick={() => download('busbar-template.html', out.exports.busbarTemplateHtml, 'text/html')}>汇流片 1:1 纸样</button>
       <button className="btn full" onClick={() => download('report.html', out.exports.reportHtml, 'text/html')}>设计报告</button>
