@@ -24,7 +24,7 @@ interface Props {
   onArrayDrag?: (axis: 'x' | 'z' | 'y', count: number) => void;
   onDragLabel?: (label: string | null) => void;
   viewPreset?: { name: ViewPreset; seq: number };
-  showEnclosure?: boolean; enclosureOpacity?: number; enclosureEdit?: boolean;
+  showEnclosure?: boolean; enclosureOpacity?: number; lidOpacity?: number; enclosureEdit?: boolean;
   showLabels?: boolean; showNumbers?: boolean; showBusbar?: boolean;
   wiringMode?: boolean; measureMode?: boolean; measureCells?: number[];
   onMeasureCell?: (i: number) => void;
@@ -74,7 +74,7 @@ function textSprite(text: string, scale = 1, fg = '#ffd166'): THREE.Sprite {
 export default function PackScene(props: Props) {
   const { input: rawInput, output, explode, shellColor, logoText, selectedSegment, selectedCell = null,
     highlightCheck = null, refInfo = null, refVisible = true, refRotate90 = false, refScale = 1,
-    interactive = false, viewPreset, showEnclosure = true, enclosureOpacity = 0.16, enclosureEdit = false,
+    interactive = false, viewPreset, showEnclosure = true, enclosureOpacity = 0.16, lidOpacity, enclosureEdit = false,
     showLabels = true, showNumbers = true, showBusbar = true, wiringMode = false, measureMode = false,
     measureCells = EMPTY_ARR, selectedCells = EMPTY_ARR, sectionPct = 100, screenshotSeq = 0,
     selectedComponent = null, selectedCutout = null, lidClosed = true,
@@ -91,6 +91,7 @@ export default function PackScene(props: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
   const groupsRef = useRef<Record<string, THREE.Group>>({});
   const shellMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const lidMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const logoMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
   const cb = useRef(props); cb.current = props;
   const cameraRef = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
@@ -745,6 +746,13 @@ export default function PackScene(props: Props) {
       }
     }
 
+    (window as unknown as { __openpackScene?: () => unknown }).__openpackScene = () => ({
+      renderMode, storyT: cb.current.storyT ?? null,
+      shellOpacity: shellMatRef.current?.opacity ?? null,
+      lidOpacity: lidMatRef.current?.opacity ?? null,
+      components: [...compMeshes.entries()].map(([id, o]) => ({ id, x: o.position.x, y: o.position.y, z: o.position.z })),
+      cutouts: input.cutouts.map((c) => ({ id: c.id, face: c.face, uMm: c.uMm, vMm: c.vMm, sourceId: c.sourceId ?? null })),
+    });
     // 箱体约束盒 + 箱盖 + 泄压孔 + L/T 扩展仓 + LOGO
     const enc = input.enclosure;
     const shellMat = clip(new THREE.MeshStandardMaterial({
@@ -752,7 +760,7 @@ export default function PackScene(props: Props) {
       opacity: highlightCheck === 'str-1' ? 0.34 : enclosureOpacity,
       roughness: show ? 0.62 : 0.25, metalness: show ? 0.18 : 0.4,
       map: show ? powderTexture(256) : undefined, bumpMap: show ? noiseBumpTexture(256, 0.55) : undefined, bumpScale: 0.9,
-      side: THREE.DoubleSide, depthWrite: false,
+      side: THREE.DoubleSide, depthWrite: enclosureOpacity > 0.9,
     }));
     if (show) shellMat.map!.repeat.set(6, 3);
     shellMatRef.current = shellMat;
@@ -779,10 +787,12 @@ export default function PackScene(props: Props) {
     lidAsm.visible = showEnclosure;
     groups.lid.add(lidAsm);
     const lidMat = clip(new THREE.MeshStandardMaterial({
-      color: shellColor, transparent: true, opacity: show ? (interactive ? 0.2 : 0.98) : 0.55,
+      color: shellColor, transparent: true, opacity: lidOpacity ?? (show ? (interactive ? 0.2 : 0.98) : 0.55),
+      depthWrite: (lidOpacity ?? 0) > 0.9,
       roughness: show ? 0.58 : 0.4, metalness: show ? 0.2 : 0.5,
       map: show ? powderTexture(256) : undefined, bumpMap: show ? noiseBumpTexture(256, 0.55) : undefined, bumpScale: 0.9,
     }));
+    lidMatRef.current = lidMat;
     const lid = new THREE.Mesh(show
       ? new RoundedBoxGeometry(enc.innerWidthMm + 14, 12, enc.innerDepthMm + 14, 3, 7)
       : new THREE.BoxGeometry(enc.innerWidthMm + 8, 10, enc.innerDepthMm + 8), lidMat);
@@ -1762,7 +1772,7 @@ export default function PackScene(props: Props) {
       storyGroups.forEach((grps) => grps.forEach((g) => { g.visible = true; g.position.y = 0; dimGroup(g, 1); }));
       groups.cells.visible = showCells; groups.bracketTop.visible = showBracket; groups.bottom.visible = showBracket;
       groups.labels.visible = true;
-      if (shellMatRef.current) { shellMatRef.current.opacity = enclosureOpacity; shellMatRef.current.depthWrite = false; }
+      if (shellMatRef.current) { const op = cb.current.enclosureOpacity ?? 0.16; shellMatRef.current.opacity = op; shellMatRef.current.depthWrite = op > 0.9; }
       if (cellsDropped) { cellsDropped = false; output.cells.forEach((_, i) => setCellY(i, 0)); inst.instanceMatrix.needsUpdate = true; capInst.instanceMatrix.needsUpdate = true; }
     };
 
@@ -1834,7 +1844,7 @@ export default function PackScene(props: Props) {
     // shellColor/logoText/explode 增量更新，避免重建
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inputKey, output, selectedSegment, selectedCell, highlightCheck, refInfo, refVisible, refRotate90, refScale,
-    interactive, viewPreset, showEnclosure, enclosureOpacity, enclosureEdit, showLabels, showNumbers, showBusbar,
+    interactive, viewPreset, showEnclosure, enclosureEdit, showLabels, showNumbers, showBusbar,
     wiringMode, measureMode, measureCells, selectedCells, sectionPct, screenshotSeq, selectedComponent, selectedCutout, lidClosed,
     ctrlCells, showCells, showBracket, showCutouts, showLeads, JSON.stringify(refOffset), JSON.stringify(refFlip),
     autoRotate, autoRotateSpeed, numberStyle, showGravity, renderMode]);
@@ -1850,6 +1860,12 @@ export default function PackScene(props: Props) {
     g.bracketTop.position.y = layerLift * 52; g.bottom.position.y = -layerLift * 46;
     if (e >= 0.05) g.arrows.visible = false;
   }, [explode, inputKey, output]);
+
+  useEffect(() => { // 透明度增量更新：拖滑杆不重建场景
+    if (props.storyT != null) return; // 演示叙事自己管箱体透明度
+    if (shellMatRef.current) { shellMatRef.current.opacity = enclosureOpacity; shellMatRef.current.depthWrite = enclosureOpacity > 0.9; }
+    if (lidMatRef.current && lidOpacity != null) { lidMatRef.current.opacity = lidOpacity; lidMatRef.current.depthWrite = lidOpacity > 0.9; }
+  }, [enclosureOpacity, lidOpacity, inputKey, output, props.storyT]);
 
   useEffect(() => {
     if (shellMatRef.current) shellMatRef.current.color.set(shellColor);

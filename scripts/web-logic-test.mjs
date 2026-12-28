@@ -132,4 +132,13 @@ ok('double parallel polarity', moved.cells.filter((c) => c.seriesIndex === 0).ev
 const encOff = fb.designFallback({ ...base, enclosure: { ...base.enclosure, innerWidthMm: 0 } }, { balanceFixed: true });
 ok('enclosure zero disables fit check', encOff.marginsMm.left === 999 && encOff.checks.find((c) => c.id === 'str-1').status !== 'fail');
 
+// 组件换面映射：相对位置保持 + 钳制不越界 + 中文面名
+eq('face label zh', types.FACE_LABEL.front, '前面');
+const encT = { innerWidthMm: 400, innerDepthMm: 200, innerHeightMm: 100 };
+eq('remap front->right ratio', types.remapFaceUV(100, 25, 'front', 'right', encT, 40, 20), { uMm: 50, vMm: 25 });
+eq('remap clamp', types.remapFaceUV(190, 0, 'front', 'left', encT, 60, 20), { uMm: 70, vMm: 0 });
+eq('remap front->top', types.remapFaceUV(-100, 50, 'front', 'top', encT, 40, 20), { uMm: -100, vMm: 90 });
+const opIn = { ...base, enclosure: { ...base.enclosure, opacity: 0.5, lidOpacity: 0.8 } };
+ok('opacity persists in project json', fb.designFallback(opIn).exports.projectJson.includes('"opacity": 0.5'));
+
 console.log(`WEB LOGIC OK ${pass} assertions`);

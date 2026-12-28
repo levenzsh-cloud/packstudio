@@ -6,8 +6,23 @@ import PackScene from '../components/PackScene';
 import { Field, Num, Seg, StatusIcon, Stepper } from '../components/ui';
 import { useStore } from '../store';
 import { download, encodeShare } from '../share';
-import { COMPONENT_LIBRARY, MATERIAL_META, fmt, money, type BusbarMaterial, type Face } from '../types';
+import { COMPONENT_LIBRARY, FACES, FACE_LABEL, MATERIAL_META, fmt, money, remapFaceUV, type BusbarMaterial, type Cutout, type Face, type PackComponent } from '../types';
 import { LAYER_DEFS, useStudio, type LayerId } from './studioStore';
+
+const NO_CUTOUT = new Set(['nameplate']); // 铭牌表面贴装，不开孔
+const compCutout = (comp: PackComponent): Cutout => ({
+  id: 'cut-' + comp.id, sourceId: comp.id, face: comp.face,
+  shape: ['socket', 'vent', 'estop'].includes(comp.kind) ? 'circle' : 'round-rect',
+  widthMm: comp.widthMm, heightMm: comp.heightMm, uMm: comp.uMm, vMm: comp.vMm, cornerRadiusMm: 4,
+});
+/** 组件移动/换面时同步其开孔（无开孔的旧组件补建，铭牌除外） */
+const syncCutouts = (cutouts: Cutout[], comp: PackComponent): Cutout[] => {
+  if (NO_CUTOUT.has(comp.kind)) return cutouts.filter((c) => c.sourceId !== comp.id && c.id !== comp.cutoutId);
+  const hit = cutouts.some((c) => c.sourceId === comp.id || c.id === comp.cutoutId);
+  if (!hit) return [...cutouts, compCutout(comp)];
+  return cutouts.map((c) => (c.sourceId === comp.id || c.id === comp.cutoutId)
+    ? { ...c, face: comp.face, uMm: comp.uMm, vMm: comp.vMm } : c);
+};
 
 export function ViewportPanel() {
   const s = useStore(); const st = useStudio();
@@ -44,7 +59,7 @@ export function ViewportPanel() {
           renderMode={s.renderMode} interactive onDragLabel={setDragLabel}
           selectedCell={s.selectedCell} onSelectCell={(i) => { s.set({ selectedCell: i }); st.setActiveLayer('cells'); }}
           highlightCheck={s.highlightCheck} refInfo={s.refInfo} refVisible={s.refVisible} refRotate90={s.refRotate90} refScale={s.refScale}
-          viewPreset={s.viewPreset} showEnclosure={s.showEnclosure} enclosureOpacity={s.enclosureOpacity} enclosureEdit={s.showEnclosure}
+          viewPreset={s.viewPreset} showEnclosure={s.showEnclosure} enclosureOpacity={input.enclosure.opacity ?? s.enclosureOpacity} lidOpacity={input.enclosure.lidOpacity} enclosureEdit={s.showEnclosure}
           showLabels={s.showLabels} showNumbers={s.showNumbers} showBusbar={s.showBusbar}
           wiringMode={s.wiringMode} measureMode={s.measureMode} measureCells={s.measureCells}
           selectedCells={s.selectedCells} sectionPct={s.sectionPct} screenshotSeq={s.screenshotSeq}
@@ -68,7 +83,11 @@ export function ViewportPanel() {
           onManualLink={(from, to, waypoints, dims) => { s.updateInput({ wiring: { removedSegmentIds: input.wiring?.removedSegmentIds ?? [], manualLinks: [...(input.wiring?.manualLinks ?? []), { fromCell: from, toCell: to, waypoints, widthMm: dims?.widthMm, thicknessMm: dims?.thicknessMm }] } }); s.toastMsg(`手绘铜排已落线：#${from + 1} → #${to + 1}，已进校核与 BOM`); }}
           handWidthMm={input.busbar.widthMm} handThicknessMm={input.busbar.thicknessMm}
           selectedComponent={s.selectedComponent} onSelectComponent={(id) => { s.set({ selectedComponent: id }); if (id) st.setActiveLayer('components'); }}
-          onComponentMove={(id, face, uMm, vMm) => s.updateInput({ components: (input.components ?? []).map((c) => c.id === id ? { ...c, face, uMm, vMm } : c) })}
+          onComponentMove={(id, face, uMm, vMm) => {
+            const comps = (input.components ?? []).map((c) => c.id === id ? { ...c, face, uMm, vMm } : c);
+            const moved = comps.find((c) => c.id === id);
+            s.updateInput({ components: comps, cutouts: moved ? syncCutouts(input.cutouts ?? [], moved) : input.cutouts });
+          }}
           selectedCutout={s.selectedCutout} onSelectCutout={(id) => s.set({ selectedCutout: id })}
           onCutoutMove={(id, uMm, vMm) => s.updateInput({ cutouts: (input.cutouts ?? []).map((c) => c.id === id ? { ...c, uMm, vMm } : c) })}
           onCutoutVertex={(id, vi, uMm, vMm) => s.updateInput({ cutouts: (input.cutouts ?? []).map((c) => c.id === id && c.points ? { ...c, points: c.points.map((p, i) => i === vi ? { ...p, xMm: uMm, zMm: vMm } : p) } : c) })}
@@ -154,7 +173,7 @@ export function PropertiesPanel() {
         </>}
         {layer === 'bms' && input.bms && <>
           <Field label="贴面"><select value={input.bms.face} onChange={(e) => s.updateInput({ bms: { ...input.bms!, face: e.target.value as Face } })}>
-            {(['front', 'back', 'left', 'right', 'top', 'bottom'] as Face[]).map((f) => <option key={f} value={f}>{{ front: '前', back: '后', left: '左', right: '右', top: '顶', bottom: '底' }[f]}</option>)}</select></Field>
+            {FACES.map((f) => <option key={f} value={f}>{FACE_LABEL[f]}</option>)}</select></Field>
           <Field label="宽"><Num value={input.bms.widthMm} suffix="mm" onChange={(v) => s.updateInput({ bms: { ...input.bms!, widthMm: v } })} /></Field>
           <Field label="高"><Num value={input.bms.heightMm} suffix="mm" onChange={(v) => s.updateInput({ bms: { ...input.bms!, heightMm: v } })} /></Field>
           <p className="muted sm">{s.output.balanceLeads.length} 路采样，线序按串号生成；3D 里拖 BMS 自动吸附最近面。</p>
@@ -169,23 +188,56 @@ export function PropertiesPanel() {
           <Field label="内宽 X"><Num value={input.enclosure.innerWidthMm} suffix="mm" onChange={(v) => s.updateInput({ enclosure: { ...input.enclosure, innerWidthMm: v } })} /></Field>
           <Field label="内深 Z"><Num value={input.enclosure.innerDepthMm} suffix="mm" onChange={(v) => s.updateInput({ enclosure: { ...input.enclosure, innerDepthMm: v } })} /></Field>
           <Field label="内高 Y"><Num value={input.enclosure.innerHeightMm} suffix="mm" onChange={(v) => s.updateInput({ enclosure: { ...input.enclosure, innerHeightMm: v } })} /></Field>
+          <Field label={`箱体透明度 ${Math.round((input.enclosure.opacity ?? 0.16) * 100)}%`}>
+            <input type="range" min={0} max={100} step={1} data-testid="enclosure-opacity" style={{ width: '100%' }}
+              value={Math.round((input.enclosure.opacity ?? 0.16) * 100)}
+              onChange={(e) => s.updateInput({ enclosure: { ...input.enclosure, opacity: Number(e.target.value) / 100 } })} /></Field>
+          <Field label={`盖板透明度 ${Math.round((input.enclosure.lidOpacity ?? 0.2) * 100)}%`}>
+            <input type="range" min={0} max={100} step={1} data-testid="lid-opacity" style={{ width: '100%' }}
+              value={Math.round((input.enclosure.lidOpacity ?? 0.2) * 100)}
+              onChange={(e) => s.updateInput({ enclosure: { ...input.enclosure, lidOpacity: Number(e.target.value) / 100 } })} /></Field>
+          <p className="muted sm">0% 全透明看内部，100% 实心；工程/质感双档生效，随方案保存。</p>
           <p className="muted sm">余量 左{fmt(s.output.marginsMm.left, 0)} 右{fmt(s.output.marginsMm.right, 0)} 前{fmt(s.output.marginsMm.front, 0)} 后{fmt(s.output.marginsMm.back, 0)} 顶{fmt(s.output.marginsMm.top, 0)}mm；拖箱面也可改尺寸。</p>
           <button className="btn sm" onClick={() => s.set({ lidClosed: !s.lidClosed })}>{s.lidClosed ? '开盖' : '合盖'}</button>
         </>}
         {layer === 'components' && <>
           <div className="comp-grid">
             {COMPONENT_LIBRARY.map((c) => (
-              <button key={c.kind} className="btn sm" onClick={() => s.updateInput({ components: [...(input.components ?? []), { ...c, id: 'comp-' + Date.now().toString(36) + c.kind, uMm: 0, vMm: 0 }] })}>
+              <button key={c.kind} className="btn sm" data-testid={`add-comp-${c.kind}`} onClick={() => {
+                const comp: PackComponent = { ...c, id: 'comp-' + Date.now().toString(36) + c.kind, uMm: 0, vMm: 0 };
+                if (!NO_CUTOUT.has(comp.kind)) comp.cutoutId = 'cut-' + comp.id;
+                s.updateInput({ components: [...(input.components ?? []), comp], cutouts: syncCutouts(input.cutouts ?? [], comp) });
+                s.set({ selectedComponent: comp.id });
+              }}>
                 <Plus size={12} /> {c.label}</button>
             ))}
           </div>
           {(input.components ?? []).map((c) => (
-            <div key={c.id} className="layer-row" onClick={() => s.set({ selectedComponent: c.id })}>
-              <span className="layer-name">{c.label} · {c.face}面</span>
-              <button className="icon-btn" aria-label="删除组件" onClick={(e) => { e.stopPropagation(); s.updateInput({ components: (input.components ?? []).filter((x) => x.id !== c.id) }); }}><Trash2 size={14} /></button>
+            <div key={c.id} className={`layer-row ${s.selectedComponent === c.id ? 'on' : ''}`} data-testid={`comp-row-${c.id}`} onClick={() => s.set({ selectedComponent: c.id })}>
+              <span className="layer-name">{c.label} · {FACE_LABEL[c.face]}</span>
+              <button className="icon-btn" aria-label="删除组件" onClick={(e) => { e.stopPropagation(); s.updateInput({ components: (input.components ?? []).filter((x) => x.id !== c.id), cutouts: (input.cutouts ?? []).filter((x) => x.sourceId !== c.id && x.id !== c.cutoutId) }); }}><Trash2 size={14} /></button>
             </div>
           ))}
-          <p className="muted sm">3D 里拖组件吸附贴面；开孔随组件位置同步进 DXF。</p>
+          {(() => {
+            const sel = (input.components ?? []).find((c) => c.id === s.selectedComponent);
+            if (!sel) return <p className="muted sm">点选一个组件可改贴面与位置；3D 里拖组件也可吸附换面，开孔随组件同步进 DXF。</p>;
+            const patch = (next: PackComponent) => s.updateInput({
+              components: (input.components ?? []).map((c) => c.id === sel.id ? next : c),
+              cutouts: syncCutouts(input.cutouts ?? [], next),
+            });
+            return <>
+              <h4 style={{ margin: '10px 0 4px' }}>{sel.label} · {FACE_LABEL[sel.face]}</h4>
+              <Field label="贴面"><select data-testid="comp-face-select" value={sel.face} onChange={(e) => {
+                const face = e.target.value as Face;
+                const rot = Math.round((sel.rotationDeg ?? 0) / 90) % 2 !== 0;
+                const { uMm, vMm } = remapFaceUV(sel.uMm, sel.vMm, sel.face, face, input.enclosure, rot ? sel.heightMm : sel.widthMm, rot ? sel.widthMm : sel.heightMm);
+                patch({ ...sel, face, uMm, vMm, cutoutId: NO_CUTOUT.has(sel.kind) ? sel.cutoutId : (sel.cutoutId ?? 'cut-' + sel.id) });
+              }}>{FACES.map((f) => <option key={f} value={f}>{FACE_LABEL[f]}</option>)}</select></Field>
+              <Field label="水平位置 u"><Num value={sel.uMm} suffix="mm" onChange={(v) => patch({ ...sel, uMm: v })} /></Field>
+              <Field label="竖直位置 v"><Num value={sel.vMm} suffix="mm" onChange={(v) => patch({ ...sel, vMm: v })} /></Field>
+              <p className="muted sm">换面按相对位置映射并钳制不越界，朝向自动{NO_CUTOUT.has(sel.kind) ? '；铭牌表面贴装不开孔' : '，开孔跟随换面'}。</p>
+            </>;
+          })()}
         </>}
       </fieldset>
     </div>

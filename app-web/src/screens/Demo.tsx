@@ -172,7 +172,7 @@ export default function Demo() {
         <div className="canvas-wrap tall demo-stage">
           <PackScene input={input} output={output} explode={mode === 'explode' ? s.explode : 0}
             shellColor={s.shellColor} logoText={s.logoText}
-            renderMode={demoRender}
+            renderMode={demoRender} enclosureOpacity={input.enclosure.opacity ?? 0.16} lidOpacity={input.enclosure.lidOpacity}
             storyT={mode === 'story' ? t : null}
             selectedSegment={s.selectedSegment} onSelectSegment={(id) => s.set({ selectedSegment: id })} />
           {/* 右侧标注卡（引线圆点对齐高保真原型） */}

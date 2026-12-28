@@ -5,6 +5,23 @@ export interface CellSpec { id: string; name: string; brand?: string; chemistry:
 export type StartCorner = 'back-left' | 'back-right' | 'front-left' | 'front-right';
 export type FlowDir = 'row-first' | 'col-first';
 export type Face = 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom';
+export const FACES: Face[] = ['front', 'back', 'left', 'right', 'top', 'bottom'];
+export const FACE_LABEL: Record<Face, string> = { front: '前面', back: '后面', left: '左面', right: '右面', top: '顶面', bottom: '底面' };
+/** 各贴面的 u/v 方向尺寸（mm），与 PackScene facePoint / engine faceSize 口径一致 */
+export const faceDims = (face: Face, enc: { innerWidthMm: number; innerDepthMm: number; innerHeightMm: number }): [number, number] =>
+  face === 'front' || face === 'back' ? [enc.innerWidthMm, enc.innerHeightMm]
+  : face === 'left' || face === 'right' ? [enc.innerDepthMm, enc.innerHeightMm]
+  : [enc.innerWidthMm, enc.innerDepthMm];
+/** 换面时按相对位置映射 u/v（保持在面上的比例位置），并钳制到组件不越界 */
+export const remapFaceUV = (uMm: number, vMm: number, from: Face, to: Face,
+  enc: { innerWidthMm: number; innerDepthMm: number; innerHeightMm: number }, wMm = 0, hMm = 0): { uMm: number; vMm: number } => {
+  const [fw, fh] = faceDims(from, enc); const [tw, th] = faceDims(to, enc);
+  const clamp = (v: number, size: number, item: number) => {
+    const lim = Math.max(0, size / 2 - item / 2);
+    return Math.round(Math.max(-lim, Math.min(lim, v)) * 10) / 10;
+  };
+  return { uMm: clamp(fw ? uMm / fw * tw : 0, tw, wMm), vMm: clamp(fh ? vMm / fh * th : 0, th, hMm) };
+};
 export interface Waypoint { xMm: number; zMm: number; yMm?: number }
 export interface PackComponent { id: string; kind: string; label: string; widthMm: number; heightMm: number; depthMm: number; face: Face; uMm: number; vMm: number; priceCny: number; rotationDeg?: number; cutoutId?: string }
 export interface Cutout { id: string; face: Face; shape: 'rect' | 'round-rect' | 'circle' | 'polygon'; widthMm: number; heightMm: number; uMm: number; vMm: number; cornerRadiusMm: number; points?: Waypoint[]; sourceId?: string }
@@ -25,7 +42,7 @@ export const COMPONENT_LIBRARY: Omit<PackComponent, 'id' | 'uMm' | 'vMm'>[] = [
 ];
 export interface DesignInput {
   schemaVersion: 1; scenario: string; targetVoltageV: number; targetCapacityAh: number; loadCurrentA: number; quantity: number;
-  enclosure: { innerWidthMm: number; innerDepthMm: number; innerHeightMm: number; shape: 'rect' | 'l-shape' | 't-shape'; extensionWidthMm: number; extensionDepthMm: number; plateThicknessMm?: number; bendRadiusMm?: number; kFactor?: number };
+  enclosure: { innerWidthMm: number; innerDepthMm: number; innerHeightMm: number; shape: 'rect' | 'l-shape' | 't-shape'; extensionWidthMm: number; extensionDepthMm: number; plateThicknessMm?: number; bendRadiusMm?: number; kFactor?: number; opacity?: number; lidOpacity?: number };
   cell: CellSpec; series: number; parallel: number; arrangement: Arrangement; cellGapMm: number;
   busbar: { material: BusbarMaterial; widthMm: number; thicknessMm: number };
   bracket: { enabled: boolean; wallMm: number; heightMm: number; pricePerCellCny: number };
