@@ -1,0 +1,34 @@
+// TS 正式引擎验收测试：已知口径回归（原 Rust 一致性用例转 TS 断言）
+import { execSync } from 'child_process';
+import { mkdtempSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+const out = mkdtempSync(join(tmpdir(), 'studio-engine-'));
+const cwd = new URL('../app-web', import.meta.url).pathname;
+execSync(`npx esbuild src/engine.ts --bundle --format=esm --outfile=${out}/engine.js`, { cwd, stdio: 'pipe' });
+execSync(`npx esbuild src/types.ts --bundle --format=esm --outfile=${out}/types.js`, { cwd, stdio: 'pipe' });
+const eng = await import(join(out, 'engine.js'));
+const types = await import(join(out, 'types.js'));
+let pass = 0;
+const eq = (n, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${n}: got ${got} want ${want}`); pass++; console.log('ok', n); };
+const ok = (n, c) => { if (!c) throw new Error(n); pass++; console.log('ok', n); };
+const base = types.defaultInput(); // 叉车 16S13P 32140 15Ah
+const o = eng.designEngine(base, { balanceFixed: true });
+eq('cellCount 208', o.metrics.cellCount, 208);
+eq('voltage 51.2', o.metrics.voltageV, 51.2);
+eq('capacity 195', o.metrics.capacityAh, 195);
+ok('energy ~9.98kWh', Math.abs(o.metrics.energyKwh - 9.98) < 0.05);
+eq('engineVersion', o.engineVersion, 'ts-engine-1.0');
+ok('checks present', o.checks.length >= 8);
+ok('bom anti-omission', o.bom.length >= 6 && o.quote.tiers.length >= 2);
+ok('exports dxf/stl/csv', o.exports.dxf.includes('SECTION') && o.exports.stl.length > 100 && o.exports.bomCsv.includes(','));
+ok('balance leads = S+1', o.balanceLeads.length === 17);
+const single = eng.designEngine({ ...base, series: 1, parallel: 1 }, { balanceFixed: true });
+eq('single cell', single.metrics.cellCount, 1);
+const rev = eng.reverseEngine(base);
+ok('reverse candidates', rev.length >= 1 && rev[0].input.series > 0);
+const cur = eng.currentSelectionEngine(120, 16);
+ok('current selection', !!cur.connector && !!cur.wireAwg);
+const hand = eng.designEngine({ ...base, wiring: { removedSegmentIds: [], manualLinks: [{ fromCell: 0, toCell: 1, widthMm: 44, thicknessMm: 2 }] } }, { balanceFixed: true });
+ok('manual link in bom/checks', hand.bom.length >= o.bom.length);
+console.log(`ENGINE TEST ${pass} assertions green`);

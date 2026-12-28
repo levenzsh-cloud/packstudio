@@ -1,0 +1,264 @@
+// Studio 面板：视口/层级/属性/体检/车间/工程库（复用旧资产 PackScene 与导出）
+import { useRef, useState } from 'react';
+import JSZip from 'jszip';
+import { Box, Download, Eye, EyeOff, FileUp, FolderOpen, Lock, LockOpen, Plus, Sparkles, Trash2 } from 'lucide-react';
+import PackScene from '../components/PackScene';
+import { Field, Num, Seg, StatusIcon, Stepper } from '../components/ui';
+import { useStore } from '../store';
+import { download, encodeShare } from '../share';
+import { COMPONENT_LIBRARY, MATERIAL_META, fmt, money, type BusbarMaterial, type Face } from '../types';
+import { LAYER_DEFS, useStudio, type LayerId } from './studioStore';
+
+export function ViewportPanel() {
+  const s = useStore(); const st = useStudio();
+  const [dragLabel, setDragLabel] = useState<string | null>(null);
+  const input = s.input;
+  if (!st.started) {
+    return (
+      <div className="empty-canvas" data-testid="empty-canvas">
+        <img src={s.theme === 'dark' ? '/logo-dark.svg' : '/logo-light.svg'} alt="OpenPack" width={72} />
+        <h2>从一块空桌面开始</h2>
+        <p className="muted">选一颗电芯放上画布，拖拽定规模，再一层层叠加支架、汇流片、BMS、包覆与箱体。</p>
+        <div className="empty-actions">
+          <button className="btn primary" data-testid="empty-pick-cell" onClick={() => st.setCellPicker(true)}><Box size={16} /> 选择电芯</button>
+          <button className="btn" onClick={() => document.getElementById('studio-import')?.click()}><FileUp size={16} /> 导入工程 / STEP</button>
+          <button className="btn" data-testid="empty-example" onClick={() => st.startExample()}><Sparkles size={16} /> 打开示例</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="viewport">
+      <div className="viewport-bar">
+        <Seg value={s.renderMode} options={[{ v: 'engineering', label: '工程' }, { v: 'showcase', label: '质感' }]}
+          onChange={(v) => s.set({ renderMode: v })} />
+        {(['iso', 'front', 'top', 'left', 'right', 'fit'] as const).map((v) => (
+          <button key={v} className="btn ghost sm" onClick={() => s.setView(v)}>{{ iso: '等轴', front: '前', top: '顶', left: '左', right: '右', fit: '适配' }[v]}</button>
+        ))}
+        <span className="chip accent" data-testid="sp-summary">{input.series}S{input.parallel}P · {s.output.metrics.cellCount} 支 · {fmt(s.output.metrics.voltageV, 1)}V {fmt(s.output.metrics.capacityAh, 0)}Ah</span>
+        {dragLabel && <span className="chip warn-chip">{dragLabel}</span>}
+      </div>
+      <div className="viewport-scene">
+        <PackScene input={input} output={s.output} explode={0} shellColor={s.shellColor} logoText={s.logoText}
+          selectedSegment={s.selectedSegment} onSelectSegment={(id) => s.set({ selectedSegment: id })}
+          renderMode={s.renderMode} interactive onDragLabel={setDragLabel}
+          selectedCell={s.selectedCell} onSelectCell={(i) => { s.set({ selectedCell: i }); st.setActiveLayer('cells'); }}
+          highlightCheck={s.highlightCheck} refInfo={s.refInfo} refVisible={s.refVisible} refRotate90={s.refRotate90} refScale={s.refScale}
+          viewPreset={s.viewPreset} showEnclosure={s.showEnclosure} enclosureOpacity={s.enclosureOpacity} enclosureEdit={s.showEnclosure}
+          showLabels={s.showLabels} showNumbers={s.showNumbers} showBusbar={s.showBusbar}
+          wiringMode={s.wiringMode} measureMode={s.measureMode} measureCells={s.measureCells}
+          selectedCells={s.selectedCells} sectionPct={s.sectionPct} screenshotSeq={s.screenshotSeq}
+          showCells={s.showCells} showBracket={s.showBracket} showCutouts={s.showCutouts} showLeads={s.showLeads}
+          lidClosed={s.lidClosed} ctrlCells={s.ctrlCells}
+          onMeasureCell={(i) => s.set({ measureCells: s.measureCells.length >= 2 ? [i] : [...s.measureCells, i] })}
+          onBoxSelect={(ids) => s.set({ selectedCells: ids })}
+          onToggleCellSelect={(i) => s.set({ selectedCells: s.selectedCells.includes(i) ? s.selectedCells.filter((x) => x !== i) : [...s.selectedCells, i] })}
+          onCtrlCell={(i) => s.set({ ctrlCells: s.ctrlCells.includes(i) ? s.ctrlCells.filter((x) => x !== i) : [...s.ctrlCells, i] })}
+          onArrayDrag={(axis, count) => {
+            if (axis === 'x') s.updateInput({ parallel: Math.max(1, Math.min(40, count)) });
+            else if (axis === 'z') s.updateInput({ series: Math.max(1, Math.min(32, count)) });
+            else s.updateInput({ layers: Math.max(1, Math.min(6, count)) });
+          }}
+          onCornerDrag={(cols, rows) => s.updateInput({ parallel: Math.min(40, cols), series: Math.min(32, rows) })}
+          onFaceDrag={(dim, value) => {
+            const key = dim === 'width' ? 'innerWidthMm' : dim === 'depth' ? 'innerDepthMm' : 'innerHeightMm';
+            s.updateInput({ enclosure: { ...input.enclosure, [key]: value } });
+          }}
+          onDeleteSegment={(id) => s.updateInput({ wiring: { removedSegmentIds: [...(input.wiring?.removedSegmentIds ?? []), id], manualLinks: input.wiring?.manualLinks ?? [] } })}
+          onManualLink={(from, to, waypoints, dims) => s.updateInput({ wiring: { removedSegmentIds: input.wiring?.removedSegmentIds ?? [], manualLinks: [...(input.wiring?.manualLinks ?? []), { fromCell: from, toCell: to, waypoints, widthMm: dims?.widthMm, thicknessMm: dims?.thicknessMm }] } })}
+          handWidthMm={input.busbar.widthMm} handThicknessMm={input.busbar.thicknessMm}
+          selectedComponent={s.selectedComponent} onSelectComponent={(id) => { s.set({ selectedComponent: id }); if (id) st.setActiveLayer('components'); }}
+          onComponentMove={(id, face, uMm, vMm) => s.updateInput({ components: (input.components ?? []).map((c) => c.id === id ? { ...c, face, uMm, vMm } : c) })}
+          selectedCutout={s.selectedCutout} onSelectCutout={(id) => s.set({ selectedCutout: id })}
+          onCutoutMove={(id, uMm, vMm) => s.updateInput({ cutouts: (input.cutouts ?? []).map((c) => c.id === id ? { ...c, uMm, vMm } : c) })}
+          onCutoutVertex={(id, vi, uMm, vMm) => s.updateInput({ cutouts: (input.cutouts ?? []).map((c) => c.id === id && c.points ? { ...c, points: c.points.map((p, i) => i === vi ? { ...p, xMm: uMm, zMm: vMm } : p) } : c) })}
+          onCellMove={(index, dxMm, dzMm) => s.updateInput({ cellOffsets: { ...(input.cellOffsets ?? {}), [index]: { xMm: dxMm, zMm: dzMm } } })}
+          onBmsMove={(face, uMm, vMm) => input.bms && s.updateInput({ bms: { ...input.bms, face, uMm, vMm } })}
+          onLayerOffset={(layer, xMm, zMm) => {
+            const arr = [...(input.layerOffsets ?? [])]; arr[layer] = { xMm, zMm };
+            s.updateInput({ layerOffsets: arr });
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+export function LayersPanel() {
+  const st = useStudio();
+  const missing = LAYER_DEFS.filter((d) => !st.layers.some((l) => l.id === d.id));
+  return (
+    <div className="panel-pad" data-testid="layers-panel">
+      {!st.started && <p className="muted sm">还没有层。先在画布上选一颗电芯。</p>}
+      {st.layers.map((l) => (
+        <div key={l.id} className={`layer-row ${st.activeLayer === l.id ? 'on' : ''}`} data-testid={`layer-${l.id}`}
+          onClick={() => st.setActiveLayer(l.id)}>
+          <span className="layer-name" onDoubleClick={() => { const n = prompt('重命名层', l.name); if (n) st.renameLayer(l.id, n); }}>{l.name}</span>
+          <button className="icon-btn" aria-label="显隐" onClick={(e) => { e.stopPropagation(); st.toggleVisible(l.id); }}>{l.visible ? <Eye size={14} /> : <EyeOff size={14} />}</button>
+          <button className="icon-btn" aria-label="锁定" onClick={(e) => { e.stopPropagation(); st.toggleLocked(l.id); }}>{l.locked ? <Lock size={14} /> : <LockOpen size={14} />}</button>
+          {l.id !== 'cells' && <button className="icon-btn" aria-label="删除层" onClick={(e) => { e.stopPropagation(); st.removeLayer(l.id); }}><Trash2 size={14} /></button>}
+        </div>
+      ))}
+      {st.started && missing.length > 0 && (
+        <div className="add-layer">
+          <p className="muted sm">添加层</p>
+          {missing.map((d) => (
+            <button key={d.id} className="btn sm full" data-testid={`add-layer-${d.id}`} onClick={() => st.addLayer(d.id as LayerId)}>
+              <Plus size={14} /> {d.name}<span className="muted sm">{d.hint}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PropertiesPanel() {
+  const s = useStore(); const st = useStudio(); const input = s.input;
+  if (!st.started) return <div className="panel-pad muted sm">选中层或对象后，这里只显示它的参数。</div>;
+  const layer = st.activeLayer ?? 'cells';
+  const locked = st.layers.find((l) => l.id === layer)?.locked;
+  return (
+    <div className="panel-pad props" data-testid="properties-panel">
+      <h3>{LAYER_DEFS.find((d) => d.id === layer)?.name}{locked ? '（已锁定）' : ''}</h3>
+      <fieldset disabled={!!locked} className="props-fields">
+        {layer === 'cells' && <>
+          <p className="sm">{input.cell.brand} {input.cell.name}</p>
+          <button className="btn sm" onClick={() => st.setCellPicker(true)}>更换电芯</button>
+          <Stepper label="串联 S" value={input.series} min={1} max={32} onChange={(v) => s.updateInput({ series: v })} />
+          <Field label="S 数值"><Num value={input.series} min={1} max={32} onChange={(v) => s.updateInput({ series: Math.max(1, Math.min(32, v)) })} /></Field>
+          <Stepper label="并联 P" value={input.parallel} min={1} max={40} onChange={(v) => s.updateInput({ parallel: v })} />
+          <Field label="P 数值"><Num value={input.parallel} min={1} max={40} onChange={(v) => s.updateInput({ parallel: Math.max(1, Math.min(40, v)) })} /></Field>
+          <Stepper label="层数" value={input.layers ?? 1} min={1} max={6} onChange={(v) => s.updateInput({ layers: v })} />
+          <Field label="排布"><Seg value={input.arrangement} options={[{ v: 'straight', label: '直排' }, { v: 'staggered', label: '错排' }]} onChange={(v) => s.updateInput({ arrangement: v })} /></Field>
+          <Field label="电芯间距"><Num value={input.cellGapMm} step={0.1} suffix="mm" onChange={(v) => s.updateInput({ cellGapMm: v })} /></Field>
+          <p className="muted sm">{fmt(s.output.metrics.voltageV, 1)}V · {fmt(s.output.metrics.capacityAh, 0)}Ah · {fmt(s.output.metrics.energyKwh, 2)}kWh · {fmt(s.output.metrics.weightKg, 1)}kg</p>
+        </>}
+        {layer === 'bracket' && <>
+          <Field label="壁厚"><Num value={input.bracket.wallMm} step={0.1} suffix="mm" onChange={(v) => s.updateInput({ bracket: { ...input.bracket, wallMm: v } })} /></Field>
+          <Field label="高度"><Num value={input.bracket.heightMm} suffix="mm" onChange={(v) => s.updateInput({ bracket: { ...input.bracket, heightMm: v } })} /></Field>
+          <Field label="单价/支"><Num value={input.bracket.pricePerCellCny} step={0.05} suffix="¥" onChange={(v) => s.updateInput({ bracket: { ...input.bracket, pricePerCellCny: v } })} /></Field>
+          <p className="muted sm">{input.arrangement === 'straight' ? '直排' : '错排'}支架，孔位对齐阵列；自有库存可在报价面板标「自有」。</p>
+        </>}
+        {layer === 'busbar' && <>
+          <Field label="材质"><select value={input.busbar.material} onChange={(e) => s.updateInput({ busbar: { ...input.busbar, material: e.target.value as BusbarMaterial } })}>
+            {Object.entries(MATERIAL_META).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></Field>
+          <Field label="宽度"><Num value={input.busbar.widthMm} suffix="mm" onChange={(v) => s.updateInput({ busbar: { ...input.busbar, widthMm: v } })} /></Field>
+          <Field label="厚度"><Num value={input.busbar.thicknessMm} step={0.1} suffix="mm" onChange={(v) => s.updateInput({ busbar: { ...input.busbar, thicknessMm: v } })} /></Field>
+          <button className="btn sm" data-testid="tool-wire" onClick={() => st.setTool(st.tool === 'wire' ? 'select' : 'wire')}>
+            {st.tool === 'wire' ? '退出手绘' : '手绘铜排（点端子 A→拐点→端子 B）'}</button>
+          <button className="btn sm" onClick={() => s.updateInput({ wiring: { removedSegmentIds: [], manualLinks: [] } })}>恢复自动走线</button>
+          <p className="muted sm">手绘段 {(input.wiring?.manualLinks ?? []).length} 条，与自动走线同等进载流校核与 BOM。</p>
+        </>}
+        {layer === 'bms' && input.bms && <>
+          <Field label="贴面"><select value={input.bms.face} onChange={(e) => s.updateInput({ bms: { ...input.bms!, face: e.target.value as Face } })}>
+            {(['front', 'back', 'left', 'right', 'top', 'bottom'] as Face[]).map((f) => <option key={f} value={f}>{{ front: '前', back: '后', left: '左', right: '右', top: '顶', bottom: '底' }[f]}</option>)}</select></Field>
+          <Field label="宽"><Num value={input.bms.widthMm} suffix="mm" onChange={(v) => s.updateInput({ bms: { ...input.bms!, widthMm: v } })} /></Field>
+          <Field label="高"><Num value={input.bms.heightMm} suffix="mm" onChange={(v) => s.updateInput({ bms: { ...input.bms!, heightMm: v } })} /></Field>
+          <p className="muted sm">{s.output.balanceLeads.length} 路采样，线序按串号生成；3D 里拖 BMS 自动吸附最近面。</p>
+          <div className="pinout">{s.output.balanceLeads.slice(0, 18).map((l) => <span key={l.pin} className="chip">{l.label} {fmt(l.expectedVoltageV, 1)}V</span>)}</div>
+        </>}
+        {layer === 'wrap' && input.wrap && <>
+          <Field label="环氧板"><Num value={input.wrap.epoxyMm} step={0.5} suffix="mm" onChange={(v) => s.updateInput({ wrap: { ...input.wrap!, epoxyMm: v } })} /></Field>
+          <Field label="泡棉"><Num value={input.wrap.foamMm} step={0.5} suffix="mm" onChange={(v) => s.updateInput({ wrap: { ...input.wrap!, foamMm: v } })} /></Field>
+          <Field label="外壳"><Num value={input.wrap.shellMm} step={0.5} suffix="mm" onChange={(v) => s.updateInput({ wrap: { ...input.wrap!, shellMm: v } })} /></Field>
+        </>}
+        {layer === 'enclosure' && <>
+          <Field label="内宽 X"><Num value={input.enclosure.innerWidthMm} suffix="mm" onChange={(v) => s.updateInput({ enclosure: { ...input.enclosure, innerWidthMm: v } })} /></Field>
+          <Field label="内深 Z"><Num value={input.enclosure.innerDepthMm} suffix="mm" onChange={(v) => s.updateInput({ enclosure: { ...input.enclosure, innerDepthMm: v } })} /></Field>
+          <Field label="内高 Y"><Num value={input.enclosure.innerHeightMm} suffix="mm" onChange={(v) => s.updateInput({ enclosure: { ...input.enclosure, innerHeightMm: v } })} /></Field>
+          <p className="muted sm">余量 左{fmt(s.output.marginsMm.left, 0)} 右{fmt(s.output.marginsMm.right, 0)} 前{fmt(s.output.marginsMm.front, 0)} 后{fmt(s.output.marginsMm.back, 0)} 顶{fmt(s.output.marginsMm.top, 0)}mm；拖箱面也可改尺寸。</p>
+          <button className="btn sm" onClick={() => s.set({ lidClosed: !s.lidClosed })}>{s.lidClosed ? '开盖' : '合盖'}</button>
+        </>}
+        {layer === 'components' && <>
+          <div className="comp-grid">
+            {COMPONENT_LIBRARY.map((c) => (
+              <button key={c.kind} className="btn sm" onClick={() => s.updateInput({ components: [...(input.components ?? []), { ...c, id: 'comp-' + Date.now().toString(36) + c.kind, uMm: 0, vMm: 0 }] })}>
+                <Plus size={12} /> {c.label}</button>
+            ))}
+          </div>
+          {(input.components ?? []).map((c) => (
+            <div key={c.id} className="layer-row" onClick={() => s.set({ selectedComponent: c.id })}>
+              <span className="layer-name">{c.label} · {c.face}面</span>
+              <button className="icon-btn" aria-label="删除组件" onClick={(e) => { e.stopPropagation(); s.updateInput({ components: (input.components ?? []).filter((x) => x.id !== c.id) }); }}><Trash2 size={14} /></button>
+            </div>
+          ))}
+          <p className="muted sm">3D 里拖组件吸附贴面；开孔随组件位置同步进 DXF。</p>
+        </>}
+      </fieldset>
+    </div>
+  );
+}
+
+export function HealthPanel() {
+  const s = useStore(); const st = useStudio();
+  if (!st.started) return <div className="panel-pad muted sm">建构开始后，每加一层这里实时增量体检。</div>;
+  const checks = s.output.checks;
+  const bad = checks.filter((c) => c.status === 'fail').length;
+  const warn = checks.filter((c) => c.status === 'warn').length;
+  return (
+    <div className="panel-pad" data-testid="health-panel">
+      <p className="sm"><strong>{bad ? `${bad} 项不通过` : warn ? `${warn} 项警告` : '全部通过'}</strong>
+        <span className="muted"> · 筛查口径，不替代人工复核与型式试验</span></p>
+      {checks.map((c) => (
+        <button key={c.id} className="check-row" onClick={() => s.set({ highlightCheck: c.id })}>
+          <StatusIcon s={c.status} /><span><strong>{c.title}</strong><br /><span className="muted sm">{c.detail}{c.fix ? ` · ${c.fix}` : ''}</span></span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function WorkshopPanel() {
+  const s = useStore(); const out = s.output;
+  const zipAll = async () => {
+    const zip = new JSZip();
+    zip.file('enclosure.dxf', out.exports.dxf); zip.file('pack.stl', out.exports.stl);
+    zip.file('bom.csv', out.exports.bomCsv); zip.file('report.html', out.exports.reportHtml);
+    zip.file('busbar-template.html', out.exports.busbarTemplateHtml); zip.file('project.json', out.exports.projectJson);
+    download('openpack-workshop.zip', await zip.generateAsync({ type: 'blob' }), 'application/zip');
+  };
+  return (
+    <div className="panel-pad props" data-testid="workshop-panel">
+      <h3>车间交付包</h3>
+      <button className="btn primary full" onClick={() => void zipAll()}><Download size={15} /> 下载车间包 ZIP</button>
+      <button className="btn full" onClick={() => download('enclosure-unfold.dxf', out.exports.dxf, 'application/dxf')}>钣金展开 + 开孔 DXF</button>
+      <button className="btn full" onClick={() => download('pack.stl', out.exports.stl)}>3D 模型 STL</button>
+      <button className="btn full" onClick={() => download('bom.csv', out.exports.bomCsv, 'text/csv')}>BOM CSV</button>
+      <button className="btn full" onClick={() => download('busbar-template.html', out.exports.busbarTemplateHtml, 'text/html')}>汇流片 1:1 纸样</button>
+      <button className="btn full" onClick={() => download('report.html', out.exports.reportHtml, 'text/html')}>设计报告</button>
+      <h3 style={{ marginTop: 14 }}>接线图</h3>
+      <div className="wiring-svg" dangerouslySetInnerHTML={{ __html: out.wiring.svg }} />
+      <p className="muted sm">单台成本 {money(out.metrics.costCny)} · 报价 {money(out.metrics.unitPriceCny)}/台</p>
+    </div>
+  );
+}
+
+export function ProjectsPanel() {
+  const s = useStore(); const st = useStudio();
+  const fileRef = useRef<HTMLInputElement>(null);
+  return (
+    <div className="panel-pad" data-testid="projects-panel">
+      <button className="btn sm full" onClick={() => { const n = prompt('工程名', s.input.scenario); if (n) { s.saveProject(n); s.toastMsg('已保存到工程库'); } }}>
+        <FolderOpen size={14} /> 保存当前工程</button>
+      <button className="btn sm full" onClick={() => download('openpack-project.json', JSON.stringify(s.input, null, 2), 'application/json')}>导出方案 JSON（兼容旧版）</button>
+      <button className="btn sm full" onClick={() => fileRef.current?.click()}>导入方案 JSON</button>
+      <input ref={fileRef} type="file" accept=".json" hidden onChange={async (e) => {
+        const f = e.target.files?.[0]; if (!f) return;
+        try { const obj = JSON.parse(await f.text()); const input = obj.input ?? obj; if (input?.cell) { st.startFromInput(input); s.toastMsg('已导入方案'); } }
+        catch { s.toastMsg('JSON 解析失败'); }
+      }} />
+      <button className="btn sm full" onClick={() => {
+        const url = location.origin + location.pathname + '#p=' + encodeShare(s.input, { shellColor: s.shellColor, logoText: s.logoText });
+        void navigator.clipboard?.writeText(url); s.toastMsg('分享链接已复制');
+      }}>复制分享链接</button>
+      {s.projects.map((p) => (
+        <div key={p.id} className="layer-row" onClick={() => st.startFromInput(p.input)}>
+          <span className="layer-name">{p.name}<br /><span className="muted sm">{new Date(p.savedAt).toLocaleString('zh-CN')}</span></span>
+          <button className="icon-btn" aria-label="删除工程" onClick={(e) => { e.stopPropagation(); s.deleteProject(p.id); }}><Trash2 size={14} /></button>
+        </div>
+      ))}
+      {!s.projects.length && <p className="muted sm">工程库为空，保存后出现在这里（本地存储）。</p>}
+    </div>
+  );
+}
