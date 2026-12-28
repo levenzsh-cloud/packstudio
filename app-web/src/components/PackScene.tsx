@@ -49,6 +49,7 @@ interface Props {
   refOffset?: { x: number; y: number; z: number }; refFlip?: { x: boolean; y: boolean; z: boolean };
   autoRotate?: boolean; autoRotateSpeed?: number; numberStyle?: 'plain' | 'c'; showGravity?: boolean;
   renderMode?: 'engineering' | 'showcase';
+  shellMode?: 'xray' | 'solid'; // 透视/实体一键切换（对齐 3dpack 工作站）
   storyT?: number | null; // 演示叙事时间轴 0..8（整数=步， 小数=步内进度），null=非演示
 }
 
@@ -81,8 +82,9 @@ export default function PackScene(props: Props) {
     ctrlCells = EMPTY_ARR, showCells = true, showBracket = true, showCutouts = true, showLeads = true,
     refOffset = EMPTY_OFFSET, refFlip = EMPTY_FLIP,
     autoRotate = false, autoRotateSpeed = 1, numberStyle = 'plain', showGravity = false,
-    renderMode = 'engineering' } = props;
-  const show = renderMode === 'showcase';
+    renderMode = 'engineering', shellMode } = props;
+  const solid = shellMode === 'solid';
+  const show = renderMode === 'showcase' || solid;
   const input = normInput(rawInput);
   // effect 依赖用内容 key 而非对象引用：父组件每次渲染 normInput() 都是新对象，
   // 若依赖引用，拖拽中 setDragLabel 重渲染会重建场景、丢失 drag 状态（拖不动根因）。
@@ -120,8 +122,8 @@ export default function PackScene(props: Props) {
       const aspect = Math.max(0.6, (host.clientWidth || 900) / (host.clientHeight || 560));
       const vFov = THREE.MathUtils.degToRad(camera.fov / 2);
       const hFov = Math.atan(Math.tan(vFov) * aspect);
-      const radius = 0.5 * Math.hypot(W, D, H);
-      return radius / Math.sin(Math.min(vFov, hFov)) * 1.06;
+      const radius = 0.5 * Math.hypot(Math.max(W, input.enclosure.innerWidthMm), Math.max(D, input.enclosure.innerDepthMm), H);
+      return radius / Math.sin(Math.min(vFov, hFov)) * 1.48;
     };
     const sph = (azDeg: number, polDeg: number, distF = 1) => {
       const az = THREE.MathUtils.degToRad(azDeg), pol = THREE.MathUtils.degToRad(polDeg), d = fitDist() * distF;
@@ -748,7 +750,7 @@ export default function PackScene(props: Props) {
 
     (window as unknown as { __openpackScene?: () => unknown }).__openpackScene = () => ({
       renderMode, storyT: cb.current.storyT ?? null,
-      shellOpacity: shellMatRef.current?.opacity ?? null,
+      shellMode: shellMode ?? null, shellOpacity: shellMatRef.current?.opacity ?? null,
       lidOpacity: lidMatRef.current?.opacity ?? null,
       components: [...compMeshes.entries()].map(([id, o]) => ({ id, x: o.position.x, y: o.position.y, z: o.position.z })),
       cutouts: input.cutouts.map((c) => ({ id: c.id, face: c.face, uMm: c.uMm, vMm: c.vMm, sourceId: c.sourceId ?? null })),
@@ -757,10 +759,10 @@ export default function PackScene(props: Props) {
     const enc = input.enclosure;
     const shellMat = clip(new THREE.MeshStandardMaterial({
       color: highlightCheck === 'str-1' ? '#e05252' : shellColor, transparent: true,
-      opacity: highlightCheck === 'str-1' ? 0.34 : enclosureOpacity,
+      opacity: highlightCheck === 'str-1' ? 0.34 : solid ? 1 : shellMode === 'xray' ? Math.min(enclosureOpacity, 0.16) : enclosureOpacity,
       roughness: show ? 0.62 : 0.25, metalness: show ? 0.18 : 0.4,
       map: show ? powderTexture(256) : undefined, bumpMap: show ? noiseBumpTexture(256, 0.55) : undefined, bumpScale: 0.9,
-      side: THREE.DoubleSide, depthWrite: enclosureOpacity > 0.9,
+      side: THREE.DoubleSide, depthWrite: solid || enclosureOpacity > 0.9,
     }));
     if (show) shellMat.map!.repeat.set(6, 3);
     shellMatRef.current = shellMat;
@@ -787,8 +789,8 @@ export default function PackScene(props: Props) {
     lidAsm.visible = showEnclosure;
     groups.lid.add(lidAsm);
     const lidMat = clip(new THREE.MeshStandardMaterial({
-      color: shellColor, transparent: true, opacity: lidOpacity ?? (show ? (interactive ? 0.2 : 0.98) : 0.55),
-      depthWrite: (lidOpacity ?? 0) > 0.9,
+      color: shellColor, transparent: !solid, opacity: solid ? 1 : shellMode === 'xray' ? 0.2 : lidOpacity ?? (show ? (interactive ? 0.2 : 0.98) : 0.55),
+      depthWrite: solid || (lidOpacity ?? 0) > 0.9,
       roughness: show ? 0.58 : 0.4, metalness: show ? 0.2 : 0.5,
       map: show ? powderTexture(256) : undefined, bumpMap: show ? noiseBumpTexture(256, 0.55) : undefined, bumpScale: 0.9,
     }));
@@ -844,6 +846,49 @@ export default function PackScene(props: Props) {
           new THREE.MeshStandardMaterial({ color: 0x171b21, roughness: 0.95 }));
         foot.position.set(sx * (enc.innerWidthMm / 2 - 42), -20, sz * (enc.innerDepthMm / 2 - 42));
         foot.visible = showEnclosure; groups.shell.add(foot);
+      }
+    }
+
+    if (solid && showEnclosure) {
+      // 实体档箱体细节（自研）：加强筋 + 散热孔阵列 + 盖板凹面 + 铭牌条码，达到成品箱观感
+      const ribMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(shellColor).multiplyScalar(0.82), roughness: 0.62, metalness: 0.18, map: powderTexture(256), bumpMap: noiseBumpTexture(256, 0.55), bumpScale: 0.9 });
+      const W2 = enc.innerWidthMm, D2 = enc.innerDepthMm, H2 = enc.innerHeightMm;
+      const rib = (x: number, z: number, rotY: number) => {
+        const r = new THREE.Mesh(new RoundedBoxGeometry(16, H2 * 0.78, 7, 2, 3), ribMat);
+        r.position.set(x, H2 * 0.46, z); r.rotation.y = rotY; r.castShadow = true; groups.shell.add(r);
+      };
+      const nRib = Math.max(2, Math.min(6, Math.round(W2 / 170)));
+      for (let i = 0; i < nRib; i++) { const x = -W2 / 2 + (i + 0.5) * W2 / nRib; rib(x, D2 / 2 + 3, 0); rib(x, -D2 / 2 - 3, 0); }
+      const nRibS = Math.max(1, Math.min(4, Math.round(D2 / 190)));
+      for (let i = 0; i < nRibS; i++) { const z = -D2 / 2 + (i + 0.5) * D2 / nRibS; rib(W2 / 2 + 3, z, Math.PI / 2); rib(-W2 / 2 - 3, z, Math.PI / 2); }
+      // 散热孔阵列（前面双区 + 侧面，真实凹陷圆孔实例）
+      const holeMat = new THREE.MeshStandardMaterial({ color: 0x0b0e13, roughness: 0.9 });
+      const holes: [number, number, number, number][] = [];
+      const ventZone = (cx: number, cy: number, cz: number, rotY: number, cols: number, rows: number) => {
+        for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+          const du = (i - (cols - 1) / 2) * 17, dv = (j - (rows - 1) / 2) * 17;
+          holes.push([cx + du * Math.cos(rotY), cy + dv, cz - du * Math.sin(rotY), rotY]);
+        }
+      };
+      const vzW = Math.min(150, W2 * 0.3), vzH = Math.min(150, H2 * 0.62);
+      ventZone(-W2 * 0.27, H2 * 0.44, D2 / 2 + 1.5, 0, Math.max(3, Math.floor(vzW / 17)), Math.max(3, Math.floor(vzH / 17)));
+      ventZone(W2 * 0.27, H2 * 0.44, D2 / 2 + 1.5, 0, Math.max(3, Math.floor(vzW / 17)), Math.max(3, Math.floor(vzH / 17)));
+      ventZone(W2 / 2 + 1.5, H2 * 0.44, 0, Math.PI / 2, Math.max(3, Math.floor(Math.min(150, D2 * 0.34) / 17)), Math.max(3, Math.floor(vzH / 17)));
+      const holeInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(4.6, 4.6, 5, 12), holeMat, holes.length);
+      holes.forEach(([x, y, z, rotY], i) => {
+        const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, rotY, 'YXZ'));
+        m4.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(1, 1, 1)); holeInst.setMatrixAt(i, m4);
+      });
+      groups.shell.add(holeInst);
+      // 盖板凹面（内嵌面板 + 内框高光边）
+      const recess = new THREE.Mesh(new RoundedBoxGeometry(W2 - 46, 5, D2 - 46, 2, 5),
+        new THREE.MeshStandardMaterial({ color: new THREE.Color(shellColor).multiplyScalar(1.14), roughness: 0.5, metalness: 0.22, map: powderTexture(256) }));
+      recess.position.y = enc.innerHeightMm + 9; recess.receiveShadow = true; lidAsm.add(recess);
+      // 默认铭牌（无铭牌组件时）：规格 + 条码
+      if (!input.components.some((c) => c.kind === 'nameplate')) {
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(Math.min(170, W2 * 0.36), 62, 2.5),
+          new THREE.MeshStandardMaterial({ map: nameplateTexture(`${input.series}S${input.parallel}P · ${Math.round(output.metrics.voltageV)}V ${Math.round(output.metrics.capacityAh)}Ah`), roughness: 0.38, metalness: 0.55 }));
+        plate.position.set(W2 * 0.26, H2 * 0.72, D2 / 2 + 2); groups.shell.add(plate);
       }
     }
     if (input.lidVent?.enabled) {
@@ -941,7 +986,7 @@ export default function PackScene(props: Props) {
       addProxy(new THREE.SphereGeometry(34, 10, 8), meta, grp, new THREE.Vector3(0, 82, 0));
       groups.arrows.add(grp);
     };
-    if (interactive && !wiringMode && !measureMode) {
+    if (interactive && !solid && !wiringMode && !measureMode) {
       arrow(new THREE.Vector3(1, 0, 0), new THREE.Vector3(W / 2 + 8, cellH / 2, 0), 0x3ecf6e, 'x', 1);
       arrow(new THREE.Vector3(-1, 0, 0), new THREE.Vector3(-W / 2 - 8, cellH / 2, 0), 0x3ecf6e, 'x', -1);
       arrow(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, cellH / 2, D / 2 + 8), 0x4a90d9, 'z', 1);
@@ -1765,7 +1810,7 @@ export default function PackScene(props: Props) {
       (window as unknown as { __openpackScene?: () => unknown }).__openpackScene = () => ({
         renderMode, storyT: cb.current.storyT ?? null, step,
         visible: storyGroups.map((grps) => grps.some((g) => g.visible)),
-        shellOpacity: shellMatRef.current?.opacity ?? null,
+        shellMode: shellMode ?? null, shellOpacity: shellMatRef.current?.opacity ?? null,
       });
     };
     const resetStory = () => {
@@ -1847,7 +1892,7 @@ export default function PackScene(props: Props) {
     interactive, viewPreset, showEnclosure, enclosureEdit, showLabels, showNumbers, showBusbar,
     wiringMode, measureMode, measureCells, selectedCells, sectionPct, screenshotSeq, selectedComponent, selectedCutout, lidClosed,
     ctrlCells, showCells, showBracket, showCutouts, showLeads, JSON.stringify(refOffset), JSON.stringify(refFlip),
-    autoRotate, autoRotateSpeed, numberStyle, showGravity, renderMode]);
+    autoRotate, autoRotateSpeed, numberStyle, showGravity, renderMode, shellMode]);
 
   useEffect(() => {
     const g = groupsRef.current; if (!g.lid || props.storyT != null) return;
@@ -1863,7 +1908,7 @@ export default function PackScene(props: Props) {
 
   useEffect(() => { // 透明度增量更新：拖滑杆不重建场景
     if (props.storyT != null) return; // 演示叙事自己管箱体透明度
-    if (shellMatRef.current) { shellMatRef.current.opacity = enclosureOpacity; shellMatRef.current.depthWrite = enclosureOpacity > 0.9; }
+    if (shellMatRef.current && shellMode !== 'solid') { shellMatRef.current.opacity = shellMode === 'xray' ? Math.min(enclosureOpacity, 0.16) : enclosureOpacity; shellMatRef.current.depthWrite = enclosureOpacity > 0.9; }
     if (lidMatRef.current && lidOpacity != null) { lidMatRef.current.opacity = lidOpacity; lidMatRef.current.depthWrite = lidOpacity > 0.9; }
   }, [enclosureOpacity, lidOpacity, inputKey, output, props.storyT]);
 

@@ -71,7 +71,10 @@ export default function Quote() {
       <table className="tbl"><thead><tr><th>物料</th><th>规格</th><th>数量</th><th>单价</th><th>金额</th><th>来源</th></tr></thead>
         <tbody>{rows.map((b) => (
           <tr key={b.name}><td>{b.name}</td><td className="muted">{b.spec}</td><td>{b.quantity}{b.unit}</td>
-            <td>{money(b.unitPriceCny)}</td><td>{money(b.amountCny)}</td>
+            <td><input type="number" value={b.unitPriceCny} data-testid={`price-${b.name}`} style={{ width: 76 }} aria-label={`${b.name}单价`}
+              onChange={(e) => { const v = Number(e.target.value); const ov = { ...(input.priceOverrides ?? {}), [b.name]: v };
+                try { localStorage.setItem('openpack.prices.v1', JSON.stringify(ov)); } catch { /* ignore */ }
+                s.updateInput({ priceOverrides: ov }); }} /></td><td>{money(b.amountCny)}</td>
             <td><button className="chip btn-chip" title="点击切换自有/需采购"
               onClick={() => s.set({ bomSource: { ...s.bomSource, [b.name]: b.source === 'owned' ? 'purchase' : 'owned' } })}>
               {b.source === 'owned' ? '自有' : '需采购'}</button></td></tr>

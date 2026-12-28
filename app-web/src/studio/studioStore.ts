@@ -52,7 +52,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     useStore.getState().set({ showEnclosure: false, showBusbar: false, showBracket: false, showLeads: false, showCutouts: false, balanceFixed: true });
     set({ started: true, layers: [{ id: 'cells', name: '电芯阵列', visible: true, locked: false }], activeLayer: 'cells', cellPickerOpen: false });
   },
-  startExample: () => get().startFromInput(defaultInput()),
+  startExample: () => { useStore.getState().set({ balanceFixed: true }); get().startFromInput(defaultInput()); },
   startFromInput: (input) => {
     useStore.getState().setInput(input);
     useStore.getState().set({ showEnclosure: true, showBusbar: true, showBracket: true, showLeads: true, showCutouts: true });

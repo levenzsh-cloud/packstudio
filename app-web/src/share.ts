@@ -1,11 +1,12 @@
 import type { DesignInput } from './types';
 // 分享链接：方案压进 URL #p=（base64url JSON），不经服务器，对方打开即还原
-export function encodeShare(input: DesignInput, meta: { shellColor: string; logoText: string }): string {
-  const json = JSON.stringify({ v: 1, input, ...meta });
+export function encodeShare(input: DesignInput, meta: { shellColor: string; logoText: string; readonly?: boolean }): string {
+  const clean = { ...input, priceOverrides: undefined }; // 分享不含成本单价
+  const json = JSON.stringify({ v: 1, input: clean, ...meta });
   const b64 = btoa(String.fromCharCode(...new TextEncoder().encode(json)));
   return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
-export function decodeShare(hash: string): { input: DesignInput; shellColor?: string; logoText?: string } | null {
+export function decodeShare(hash: string): { input: DesignInput; shellColor?: string; logoText?: string; readonly?: boolean } | null {
   const m = hash.match(/#p=([A-Za-z0-9\-_]+)/);
   if (!m) return null;
   try {

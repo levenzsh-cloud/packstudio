@@ -7,7 +7,7 @@ import { CELL_LIBRARY, fmt, type CellSpec } from './types';
 import { parseRefFile } from './importRef';
 import { DESKS, LAYER_DEFS, useStudio } from './studio/studioStore';
 import { ALL_PANELS, DESK_LAYOUTS, DockView, PANEL_TITLES, closePanel, hasPanel, loadLayouts, openPanel, saveLayouts, type DockNode, type PanelId } from './studio/dock';
-import { HealthPanel, LayersPanel, ProjectsPanel, PropertiesPanel, ViewportPanel, WorkshopPanel } from './studio/panels';
+import { HealthPanel, LayersPanel, ProjectsPanel, PropertiesPanel, StationPanel, ViewportPanel, WorkshopPanel } from './studio/panels';
 import Intake from './screens/Intake';
 import Quote from './screens/Quote';
 import Demo from './screens/Demo';
@@ -36,7 +36,7 @@ function CellPicker() {
         <div className="cell-list">
           {list.map((c) => (
             <button key={c.id} className="cell-row" data-testid={`cell-${c.id}`} onClick={() => pick(c)}>
-              <strong>{c.brand} {c.name}</strong>
+              <strong>{c.brand} {c.name}{s.customCells.some((x) => x.id === c.id) && <span className="muted sm">（自定义）</span>}</strong>
               <span className="muted sm">{c.form === 'cylindrical' ? `Ø${c.diameterMm}×${c.heightMm}mm` : `${c.widthMm}×${c.depthMm}×${c.heightMm}mm`} · {c.capacityAh}Ah · {c.nominalVoltageV}V · ¥{c.priceCny}</span>
             </button>
           ))}
@@ -48,11 +48,12 @@ function CellPicker() {
           <input type="number" value={custom.d} onChange={(e) => setCustom({ ...custom, d: Number(e.target.value) })} aria-label="直径mm" />
           <input type="number" value={custom.h} onChange={(e) => setCustom({ ...custom, h: Number(e.target.value) })} aria-label="高度mm" />
           <input type="number" value={custom.ah} onChange={(e) => setCustom({ ...custom, ah: Number(e.target.value) })} aria-label="容量Ah" />
-          <button className="btn sm primary" onClick={() => pick({
-            id: 'custom-' + Date.now().toString(36), name: custom.name, brand: '自定义', chemistry: 'LFP', form: 'cylindrical',
+          <button className="btn sm primary" onClick={() => { const c: CellSpec = {
+            id: 'custom-' + custom.name + '-' + custom.d + 'x' + custom.h, name: custom.name, brand: '自定义', chemistry: 'LFP', form: 'cylindrical',
             diameterMm: custom.d, heightMm: custom.h, capacityAh: custom.ah, nominalVoltageV: custom.v,
             weightG: 300, priceCny: 30, internalResistanceMohm: 2,
-          })}>使用手输电芯</button>
+          }; s.addCustomCell(c); pick(c); }}>使用并保存到本机</button>
+          {!!s.customCells.length && <button className="btn sm" onClick={() => s.customCells.forEach((c) => s.deleteCustomCell(c.id))}>清空自定义</button>}
         </div>
       </div>
     </div>
@@ -72,6 +73,10 @@ function Palette() {
     { label: '测量工具', run: () => st.setTool('measure') },
     { label: '撤销', run: () => s.undo() }, { label: '重做', run: () => s.redo() },
     { label: '保存工程', run: () => s.saveProject(s.input.scenario) },
+    { label: '实体模式', run: () => s.set({ shellMode: 'solid', lidClosed: true }) },
+    { label: '透视模式', run: () => s.set({ shellMode: 'xray' }) },
+    { label: '底视图', run: () => s.setView('bottom') },
+    { label: '故障演示（采样线序错误）', run: () => { s.set({ balanceFixed: false }); s.toastMsg('故障演示：体检 wir-1 应报 fail'); } },
   ], [st, s]);
   if (!st.paletteOpen) return null;
   const list = cmds.filter((c) => !q || c.label.includes(q));
@@ -117,6 +122,7 @@ export default function App() {
       case 'demo': return <div className="panel-scroll demo-panel"><Demo /></div>;
       case 'workshop': return <WorkshopPanel />;
       case 'projects': return <ProjectsPanel />;
+      case 'station': return <StationPanel />;
     }
   };
   useEffect(() => {
@@ -205,7 +211,7 @@ export default function App() {
           <div className="rail-sep" />
           {([
             ['viewport', Box], ['layers', Layers], ['properties', SlidersHorizontal], ['health', ClipboardCheck],
-            ['intake', Inbox], ['quote', Receipt], ['demo', MonitorPlay], ['workshop', Factory], ['projects', FolderOpen],
+            ['station', ClipboardCheck], ['intake', Inbox], ['quote', Receipt], ['demo', MonitorPlay], ['workshop', Factory], ['projects', FolderOpen],
           ] as [PanelId, typeof Box][]).map(([p, Icon]) => {
             const on = hasPanel(layout, p);
             return (
@@ -221,11 +227,13 @@ export default function App() {
           <DockView node={layout} root={layout} renderPanel={renderPanel} onChange={setLayout} />
         </main>
       </div>
+      {s.readonly && <div className="readonly-bar" data-testid="readonly-bar">客户只读分享（可旋转查看，不可改参数）
+        <button className="btn sm primary" onClick={() => { s.set({ readonly: false }); s.saveProject(s.input.scenario + '（只读副本）'); s.toastMsg('已存到我的工程，可编辑'); }}>存到我的工程</button></div>}
       <footer className="studio-status" data-testid="status-bar">
         <span className={bad ? 'bad' : warnN ? 'warn' : 'ok'}>{st.started ? (bad ? `${bad} 项体检不通过` : warnN ? `体检通过 · ${warnN} 项警告` : '无干涉 · 体检通过') : '空画布'}</span>
         {st.started && <span>{m.cellCount} 支 · 外形 {fmt(m.packWidthMm, 0)}×{fmt(m.packDepthMm, 0)}×{fmt(m.packHeightMm, 0)}mm · {fmt(m.energyKwh, 2)}kWh</span>}
         <span>引擎：TypeScript</span>
-        {s.lastSavedAt && <span>已自动保存 {s.lastSavedAt}</span>}
+        {s.restored && <span>已恢复上次编辑</span>}{s.lastSavedAt && <span>已自动保存 {s.lastSavedAt}</span>}
         <span className="muted">拖面板页签可停靠/合并 · 左侧活动栏开关面板</span>
       </footer>
       <input id="studio-import" type="file" accept=".json,.step,.stp,.stl" hidden onChange={async (e) => {

@@ -55,6 +55,7 @@ export interface DesignInput {
   lidVent?: { enabled: boolean; shape: 'circle' | 'square'; sizeMm: number };
   flippedCells?: number[]; layerOffsets?: { xMm: number; zMm: number }[];
   segmentOverrides?: Record<string, SegmentOverride>; cellOffsets?: Record<string, Waypoint>;
+  priceOverrides?: Record<string, number>; // BOM 单价覆盖（按名称存本机/方案）
 }
 export const normInput = (i: DesignInput): Required<Pick<DesignInput, 'layers' | 'packs' | 'startCorner' | 'flow' | 'terminalSameSide' | 'customNumbers' | 'excludedCells' | 'wiring' | 'components' | 'cutouts' | 'wrap' | 'flippedCells' | 'layerOffsets' | 'segmentOverrides' | 'cellOffsets'>> & DesignInput => ({
   ...i,
@@ -69,7 +70,7 @@ export const normInput = (i: DesignInput): Required<Pick<DesignInput, 'layers' |
 });
 export interface CellPos { index: number; seriesIndex: number; parallelIndex: number; xMm: number; zMm: number; yMm: number; polarity: 1 | -1; layerIndex?: number; packIndex?: number; label?: number }
 export interface BusbarSegment { waypoints?: Waypoint[]; id: string; fromCell: number; toCell: number; kind: 'series' | 'parallel' | 'main-positive' | 'main-negative'; lengthMm: number; currentA: number; voltageDropMv: number; temperatureRiseC: number; status: CheckStatus }
-export interface Check { id: string; category: 'assembly' | 'structure' | 'electrical' | 'wiring' | 'drawing'; status: CheckStatus; title: string; detail: string; fix?: string }
+export interface Check { id: string; category: 'assembly' | 'structure' | 'electrical' | 'wiring' | 'drawing' | 'safety'; status: CheckStatus; title: string; detail: string; fix?: string }
 export interface BomItem { name: string; spec: string; quantity: number; unit: string; unitPriceCny: number; amountCny: number; source: 'owned' | 'purchase' }
 export interface DesignOutput {
   schemaVersion: 1; engineVersion: string; ok: boolean; cells: CellPos[];

@@ -3,10 +3,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import type { DeskId } from './studioStore';
 
-export type PanelId = 'viewport' | 'layers' | 'properties' | 'health' | 'intake' | 'quote' | 'demo' | 'workshop' | 'projects';
+export type PanelId = 'viewport' | 'layers' | 'properties' | 'health' | 'station' | 'intake' | 'quote' | 'demo' | 'workshop' | 'projects';
 export const PANEL_TITLES: Record<PanelId, string> = {
   viewport: '3D 视口', layers: '层级', properties: '属性', health: '体检',
-  intake: '接单反推', quote: '报价', demo: '演示', workshop: '车间交付', projects: '工程库',
+  station: '工作站', intake: '接单反推', quote: '报价', demo: '演示', workshop: '车间交付', projects: '工程库',
 };
 export type DockNode =
   | { type: 'tabs'; id: string; panels: PanelId[]; active: PanelId; }
@@ -16,7 +16,7 @@ export const DESK_LAYOUTS: Record<DeskId, DockNode> = {
   design: { type: 'row', sizes: [17, 58, 25], children: [
     { type: 'col', sizes: [62, 38], children: [tabs(['layers']), tabs(['projects'])] },
     tabs(['viewport']),
-    { type: 'col', sizes: [62, 38], children: [tabs(['properties']), tabs(['health'])] },
+    { type: 'col', sizes: [62, 38], children: [tabs(['properties', 'station']), tabs(['health'])] },
   ] },
   intake: { type: 'row', sizes: [42, 38, 20], children: [tabs(['intake']), tabs(['viewport']), tabs(['health', 'properties'])] },
   quote: { type: 'row', sizes: [52, 30, 18], children: [tabs(['quote']), tabs(['viewport']), tabs(['health'])] },

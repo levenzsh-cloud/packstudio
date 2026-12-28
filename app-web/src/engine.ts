@@ -3,6 +3,8 @@
 // MCP 以后以 Node TS 复用本文件同一引擎，保证多端一致。
 import { CELL_LIBRARY, MATERIAL_META, normInput, type BusbarSegment, type Candidate, type Check, type DesignInput, type DesignOutput } from './types';
 
+import { cellCollisions, cutLoop, holeIssues, safetyIssues } from './domain/domain';
+import { buildParts, partToStl } from './export/mesh';
 const r2 = (n: number) => Math.round(n * 100) / 100;
 export const LAYER_GAP_MM = 14;
 export const PACK_GAP_MM = 20;
@@ -198,6 +200,7 @@ export function designFallback(rawInput: DesignInput, opts?: { balanceFixed?: bo
     { name: '熔断器', spec: `${Math.ceil(input.loadCurrentA * 1.4 / 10) * 10}A`, quantity: 1, unit: '只', unitPriceCny: 24, amountCny: 24, source: 'purchase' },
     { name: '紧固件/铜柱/提手', spec: 'M3/M6 组合', quantity: 1, unit: '套', unitPriceCny: 54, amountCny: 54, source: 'owned' },
   ];
+  for (const b of bom) { const ov = input.priceOverrides?.[b.name]; if (ov != null && ov >= 0) { b.unitPriceCny = ov; b.amountCny = r2(ov * b.quantity); } }
   const costCny = r2(bom.reduce((a, b) => a + b.amountCny, 0) * 1.06);
   const unitPriceCny = Math.round(costCny * 1.28);
   const tiers = [1, 5, 10, 50].map((q) => {
@@ -233,6 +236,11 @@ export function designFallback(rawInput: DesignInput, opts?: { balanceFixed?: bo
     { id: 'drw-2', category: 'drawing', status: 'warn', title: '认证与包装', detail: '报价未含认证、危包与运费，见防漏项清单', fix: '在报价屏逐项确认' },
   ];
 
+  for (const [i, iss] of [...safetyIssues(input, { marginsMm, busbarSegments, cells }), ...holeIssues(input)].entries())
+    checks.push({ id: `saf-${i}`, category: 'safety', status: iss.level === 'bad' ? 'fail' : 'warn', title: iss.title, detail: `${iss.detail}（判据：${iss.rule}）` });
+  const collisions = cellCollisions(input, cells);
+  if (collisions.length) checks.push({ id: 'saf-collision', category: 'safety', status: 'fail', title: '电芯互相干涉', detail: `${collisions.length} 对重叠，最大 ${Math.max(...collisions.map((c) => c.overlapMm))}mm（#${collisions[0].a + 1}↔#${collisions[0].b + 1}）`, fix: '加大电芯间距' });
+  else checks.push({ id: 'saf-collision', category: 'safety', status: 'pass', title: '电芯碰撞', detail: '圆柱按圆轮廓、方壳按 AABB，无重叠' });
   const wiringSvg = buildWiringSvg(input, cells, packWidthMm, packDepthMm, mainPos, mainNeg, busbarSegments);
   const bomCsv = '名称,规格,数量,单位,单价,金额,来源\n' + bom.map((b) => [b.name, b.spec, b.quantity, b.unit, b.unitPriceCny, b.amountCny, b.source === 'owned' ? '自有' : '需采购'].join(',')).join('\n');
   const reportHtml = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>工程报告</title><style>body{font-family:sans-serif;padding:32px}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:6px 10px}</style></head><body><h1>${input.scenario} ${voltageV}V ${capacityAh}Ah 工程报告</h1><p>${cell.name} · ${S}S${P}P ×${packs}包×${layers}层 · ${cellCount} 颗 · ${energyKwh}kWh · ${weightKg}kg · 外形 ${packWidthMm}×${packDepthMm}×${packHeightMm}mm</p><h2>校核</h2><table>${checks.map((c) => `<tr><td>${c.category}</td><td>${c.status}</td><td>${c.title}</td><td>${c.detail}</td></tr>`).join('')}</table><h2>BOM</h2><table>${bom.map((b) => `<tr><td>${b.name}</td><td>${b.spec}</td><td>${b.quantity}${b.unit}</td><td>¥${b.amountCny}</td></tr>`).join('')}</table><p>快速模型为初筛，制造前请人工复核。</p></body></html>`;
@@ -243,7 +251,7 @@ ${busbarSegments.filter((sg) => sg.id.startsWith('manual-')).map((sg) => {
     return `<div class="strip" style="height:${wMm}mm;width:${Math.min(180, sg.lengthMm)}mm">手绘 ${sg.id} 长 ${sg.lengthMm}mm 宽 ${wMm}mm${sg.lengthMm > 180 ? '（超宽折行打印）' : ''}</div>`;
   }).join('')}</body></html>`;
   const dxf = buildDxf(input, cells, d);
-  const stl = `solid pack\n${cells.slice(0, 400).map((c) => ` facet normal 0 0 1\n  outer loop\n   vertex ${c.xMm - d / 2} ${c.zMm - d / 2} ${c.yMm}\n   vertex ${c.xMm + d / 2} ${c.zMm - d / 2} ${c.yMm}\n   vertex ${c.xMm} ${c.zMm + d / 2} ${c.yMm + cell.heightMm}\n  endloop\n endfacet`).join('\n')}\nendsolid pack\n`;
+  const stl = buildParts(input, { cells, metrics: { packWidthMm, packDepthMm, packHeightMm }, busbarSegments } as DesignOutput).map(partToStl).join('\n');
 
   return {
     schemaVersion: 1, engineVersion: 'ts-engine-1.0', ok: !checks.some((c) => c.status === 'fail' && c.id !== 'wir-1'),
@@ -296,6 +304,9 @@ function buildDxf(input: ReturnType<typeof normInput>, cells: DesignOutput['cell
         ? c.points.map((pt) => [cx + pt.xMm, cy + pt.zMm] as const)
         : Array.from({ length: 6 }, (_, i) => [cx + (c.widthMm / 2) * Math.cos(i * Math.PI / 3), cy + (c.heightMm / 2) * Math.sin(i * Math.PI / 3)] as const);
       pts.forEach((pt, i) => { const n = pts[(i + 1) % pts.length]; parts.push(line('CUT', pt[0], pt[1], n[0], n[1])); });
+    } else if (c.shape === 'round-rect') {
+      const pts = cutLoop(c).map((pt) => [cx + pt.x, cy + pt.y] as const);
+      pts.forEach((pt, i) => { const n = pts[(i + 1) % pts.length]; parts.push(line('CUT', pt[0], pt[1], n[0], n[1])); });
     } else parts.push(...rect('CUT', cx - c.widthMm / 2, cy - c.heightMm / 2, c.widthMm, c.heightMm));
   }
   if (input.lidVent?.enabled) {
@@ -303,7 +314,11 @@ function buildDxf(input: ReturnType<typeof normInput>, cells: DesignOutput['cell
     if (input.lidVent.shape === 'circle') parts.push(`0\nCIRCLE\n8\nCUT\n10\n${r2(cx)}\n20\n${r2(cy)}\n40\n${r2(input.lidVent.sizeMm / 2)}`);
     else parts.push(...rect('CUT', cx - input.lidVent.sizeMm / 2, cy - input.lidVent.sizeMm / 2, input.lidVent.sizeMm, input.lidVent.sizeMm));
   }
-  for (const c of cells) parts.push(`0\nCIRCLE\n8\nREF\n10\n${r2(wall + W / 2 + c.xMm)}\n20\n${r2(wall + D / 2 + c.zMm)}\n40\n${r2(d / 2)}`);
+  void cells; void d;
+  // 盖板单独一件（右侧排布，带泄压孔在 CUT 层）
+  const lidX = wall + W + wall + 60 + (enc.shape !== 'rect' && enc.extensionWidthMm > 0 ? enc.extensionWidthMm + 40 : 0);
+  parts.push(...rect('OUTLINE', lidX, wall, W + 14, D + 14));
+  parts.push(`0\nTEXT\n8\nANNOTATION\n10\n${lidX}\n20\n${wall - 14}\n40\n9\n1\n盖板`);
   parts.push(`0\nTEXT\n8\nANNOTATION\n10\n${wall}\n20\n${-24}\n40\n10\n1\n展开 ${W}x${D}x${enc.innerHeightMm}mm 板厚${t} r${r} K=${k} 折弯余量${r2(bendAllowance)}mm`);
   return `0\nSECTION\n2\nENTITIES\n${parts.join('\n')}\n0\nENDSEC\n0\nEOF\n`;
 }
@@ -327,22 +342,25 @@ function buildWiringSvg(input: ReturnType<typeof normInput>, cells: DesignOutput
 }
 
 export function reverseFallback(input: DesignInput): Candidate[] {
-  const picks = [CELL_LIBRARY[0], CELL_LIBRARY[1], CELL_LIBRARY[2]];
-  return picks.map((cell, i) => {
+  // 全电芯库反推：有仓算芯（按目标电压/容量选 S/P，空间利用率排序取前 5）
+  const cands: Candidate[] = [];
+  for (const cell of CELL_LIBRARY) {
     const S = Math.max(1, Math.round((input.targetVoltageV * 1.07) / cell.nominalVoltageV));
     const P = Math.max(1, Math.round(input.targetCapacityAh / cell.capacityAh));
-    const inp: DesignInput = { ...input, cell, series: S, parallel: P, layers: 1, packs: 1, arrangement: i === 1 ? 'staggered' : 'straight', excludedCells: [], customNumbers: {}, wiring: { removedSegmentIds: [], manualLinks: [] } };
+    if (S > 32 || P > 40) continue;
+    const inp: DesignInput = { ...input, cell, series: S, parallel: P, layers: 1, packs: 1, arrangement: cell.form === 'cylindrical' ? 'staggered' : 'straight', excludedCells: [], customNumbers: {}, wiring: { removedSegmentIds: [], manualLinks: [] } };
     const out = designFallback(inp, { balanceFixed: true });
     const fits = out.marginsMm.left >= 0 && out.marginsMm.front >= 0 && out.marginsMm.top >= 0;
-    // 装不下时给出叠层/双包备选提示
-    const alt = !fits && out.marginsMm.top > cell.heightMm ? '可改双层叠放减小占地' : !fits ? '需扩箱或双包并排' : '';
-    return {
-      id: `cand-${i}`, title: `${cell.name} · ${S}S${P}P${inp.arrangement === 'staggered' ? ' 错排' : ' 直排'}`,
-      note: i === 0 ? '推荐：单颗容量大、颗数少、点焊工时低' : i === 1 ? '错排更紧凑，支架需蜂窝孔位' : '小电芯颗数多、点焊工时高',
+    const util = (out.metrics.packWidthMm * out.metrics.packDepthMm) / Math.max(input.enclosure.innerWidthMm * input.enclosure.innerDepthMm, 1);
+    cands.push({
+      id: `cand-${cell.id}`, title: `${cell.brand ?? ''} ${cell.name} · ${S}S${P}P`,
+      note: fits ? `空间利用率 ${(util * 100).toFixed(0)}%` : '超出当前箱体，需扩箱/叠层',
       input: inp, voltageV: out.metrics.voltageV, capacityAh: out.metrics.capacityAh, energyKwh: out.metrics.energyKwh,
-      costCny: out.metrics.costCny, fit: fits ? `装得下（余量 ${Math.min(out.marginsMm.left, out.marginsMm.front).toFixed(0)}mm）` : `超出当前箱体，${alt}`,
-    };
-  });
+      costCny: out.metrics.costCny, fit: fits ? `装得下（余量 ${Math.min(out.marginsMm.left, out.marginsMm.front).toFixed(0)}mm）` : '超出当前箱体',
+      _score: (fits ? 1000 : 0) + util * 100 - out.metrics.cellCount * 0.01,
+    } as Candidate & { _score: number });
+  }
+  return cands.sort((a, b) => ((b as any)._score ?? 0) - ((a as any)._score ?? 0)).slice(0, 5);
 }
 
 export function currentSelectionFallback(currentA: number, series: number) {

@@ -29,18 +29,19 @@ interface State {
   selectedComponent: string | null; selectedCutout: string | null; lidClosed: boolean;
   showCells: boolean; showBracket: boolean; showCutouts: boolean; showLeads: boolean;
   refOffset: { x: number; y: number; z: number }; refFlip: { x: boolean; y: boolean; z: boolean };
-  ctrlCells: number[]; renderMode: 'engineering' | 'showcase'; fontScale: number; buildMode: 'manual' | 'array'; autoRotate: boolean; autoRotateSpeed: number; numberStyle: 'plain' | 'c'; showGravity: boolean; lastSavedAt: string | null;
+  ctrlCells: number[]; shellMode: 'xray' | 'solid'; readonly: boolean; restored: boolean; renderMode: 'engineering' | 'showcase'; fontScale: number; buildMode: 'manual' | 'array'; autoRotate: boolean; autoRotateSpeed: number; numberStyle: 'plain' | 'c'; showGravity: boolean; lastSavedAt: string | null;
   setScreen: (s: Screen) => void; toggleTheme: () => void;
   updateInput: (patch: Partial<DesignInput>) => void; setInput: (i: DesignInput) => void;
   setReq: (patch: Partial<Requirement>) => void; refreshCandidates: () => void;
   set: (patch: Partial<State>) => void; toastMsg: (t: string) => void;
-  saveProject: (name: string) => void; deleteProject: (id: string) => void;
+  saveProject: (name: string) => void; deleteProject: (id: string) => void; renameProject: (id: string, name: string) => void; copyProject: (id: string) => void;
   undo: () => void; redo: () => void; setView: (v: ViewPreset) => void; addCustomCell: (c: CellSpec) => void; deleteCustomCell: (id: string) => void;
   savePreset: (name: string, groups: string[], group?: string) => void; importPreset: (p: Preset) => void; deletePresets: (ids: string[]) => void; applyPreset: (p: Preset) => void; deletePreset: (id: string) => void;
   setAiConfig: (c: AiConfig) => void;
 }
 const shared = typeof location !== 'undefined' ? decodeShare(location.hash) : null;
-const initInput = shared?.input ?? defaultInput();
+const autosaved = (() => { try { const o = JSON.parse(localStorage.getItem('openpack.autosave.v1') ?? ''); return o?.cell ? o as DesignInput : null; } catch { return null; } })();
+const initInput = shared?.input ?? autosaved ?? defaultInput();
 let seq = 0;
 export const useStore = create<State>((set, get) => {
   const recompute = (input: DesignInput) => {
@@ -65,13 +66,13 @@ export const useStore = create<State>((set, get) => {
     selectedComponent: null, selectedCutout: null, lidClosed: true,
   showCells: true, showBracket: true, showCutouts: true, showLeads: true,
   refOffset: { x: 0, y: 0, z: 0 }, refFlip: { x: false, y: false, z: false },
-  ctrlCells: [], renderMode: 'engineering', fontScale: 1, buildMode: 'array', autoRotate: false, autoRotateSpeed: 1, numberStyle: 'plain', showGravity: false, lastSavedAt: null,
+  ctrlCells: [], shellMode: 'xray', readonly: !!shared?.readonly, restored: !!autosaved && !shared, renderMode: 'engineering', fontScale: 1, buildMode: 'array', autoRotate: false, autoRotateSpeed: 1, numberStyle: 'plain', showGravity: false, lastSavedAt: null,
     customCells: loadJson('packengine.customCells.v1', []),
     presets: loadJson('packengine.presets.v1', []),
     aiConfig: loadJson('packengine.aiConfig.v1', { baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-4o-mini' }),
     setScreen: (screen) => set({ screen }),
     toggleTheme: () => { const theme = get().theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = theme; set({ theme }); },
-    updateInput: (patch) => { const input = { ...get().input, ...patch }; const now = new Date(); try { localStorage.setItem('openpack.autosave.v1', JSON.stringify(input)); } catch { /* ignore */ } set({ input, history: [...get().history.slice(-59), get().input], future: [], lastSavedAt: now.toLocaleTimeString('zh-CN', { hour12: false }) }); recompute(input); },
+    updateInput: (patch) => { if (get().readonly) { get().toastMsg('只读分享：点「存到我的工程」后可编辑'); return; } const input = { ...get().input, ...patch }; const now = new Date(); try { localStorage.setItem('openpack.autosave.v1', JSON.stringify(input)); } catch { /* ignore */ } set({ input, history: [...get().history.slice(-59), get().input], future: [], lastSavedAt: now.toLocaleTimeString('zh-CN', { hour12: false }) }); recompute(input); },
     setInput: (input) => { set({ input, history: [...get().history.slice(-59), get().input], future: [] }); recompute(input); },
     undo: () => { const h = get().history; if (!h.length) { get().toastMsg('没有可撤销的改动'); return; } const input = h[h.length - 1]; set({ input, history: h.slice(0, -1), future: [get().input, ...get().future] }); recompute(input); get().toastMsg('已撤销上一步'); },
     redo: () => { const f = get().future; if (!f.length) { get().toastMsg('没有可重做的改动'); return; } const input = f[0]; set({ input, future: f.slice(1), history: [...get().history, get().input] }); recompute(input); get().toastMsg('已重做'); },
@@ -107,6 +108,8 @@ export const useStore = create<State>((set, get) => {
       saveProjects(list); set({ projects: list });
     },
     deleteProject: (id) => { const list = get().projects.filter((p) => p.id !== id); saveProjects(list); set({ projects: list }); },
+    renameProject: (id, name) => { const list = get().projects.map((p) => p.id === id ? { ...p, name } : p); saveProjects(list); set({ projects: list }); },
+    copyProject: (id) => { const src = get().projects.find((p) => p.id === id); if (!src) return; const list = [{ ...src, id: Date.now().toString(36), name: src.name + ' 副本', savedAt: Date.now() }, ...get().projects]; saveProjects(list); set({ projects: list }); },
   };
 });
 // 首屏候选构型

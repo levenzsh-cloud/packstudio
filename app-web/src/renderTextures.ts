@@ -167,6 +167,10 @@ export function nameplateTexture(label: string, size = 512): THREE.CanvasTexture
     c.font = `${size * 0.045}px sans-serif`; c.fillStyle = '#43505e';
     c.fillText('Li-ion Battery Pack · IP54', 36, h * 0.68);
     c.fillText('SN OP-2026-0001', 36, h * 0.88);
+    // 条码（自绘竖条）
+    let bx = w * 0.68; const br = rnd(777);
+    c.fillStyle = '#141a22';
+    while (bx < w * 0.94) { const bw = 2 + br() * 7; if (br() > 0.35) c.fillRect(bx, h * 0.18, bw, h * 0.58); bx += bw + 2 + br() * 4; }
   });
 }
 
